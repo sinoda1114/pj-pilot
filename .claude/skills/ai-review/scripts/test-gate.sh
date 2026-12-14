@@ -9,6 +9,13 @@ RR="$here/run-reviews.sh"; RG="$here/record-gate.sh"; RI="$here/resolve-item.sh"
 HOOK="$here/../hooks/pre-push"
 for f in "$RR" "$RG" "$RI" "$GP" "$HOOK"; do [ -f "$f" ] || { echo "見つからない: $f" >&2; exit 2; }; done
 T="$(mktemp -d "${TMPDIR:-/tmp}/gate-test.XXXXXX")" && [ -n "$T" ] && [ -d "$T" ] || { echo "mktemp 失敗" >&2; exit 2; }
+# 片づけ（--fixed / --accepted）には測定用の印 --label が要る（2026-12-10）。ここでの片づけはゲートの動きを
+# 確かめるためのものなので、印は一律 real で足す。測定の記録先は一時フォルダに向け、本物の記録を汚さない
+export AI_REVIEW_LABELS="$T/labels.jsonl"
+# パスは生成するスクリプトに埋め込まず、環境変数で渡す（パスに " や $ があっても壊れない）
+export RI_REAL="$RI"
+printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" --fixed "*|*" --accepted "*) exec bash "$RI_REAL" "$@" --label real ;; esac' 'exec bash "$RI_REAL" "$@"' > "$T/ri-labeled.sh"
+RI="$T/ri-labeled.sh"
 trap '[ -n "${KEEP:-}" ] || rm -rf "$T"' EXIT
 pass=0; fail=0
 ok(){ echo "  PASS $1"; pass=$((pass+1)); }
@@ -491,6 +498,8 @@ rec13 .review-reports/i2 --verdict pass || ng "2 周目の記録: $(cat "$T/rg.o
 [ "$(jget scope)" = "incremental" ] && [ "$(jget since_sha)" = "$h1" ] && [ "$(jget full_count)" = "1" ] && ok "記録に scope=incremental・since_sha を残す" || ng "2 周目の記録: $(jget scope) $(jget since_sha) $(jget full_count)"
 python3 -c 'import json,sys; m={i["id"]:i for i in json.load(open(sys.argv[1]))["must_address"]}; sys.exit(0 if m.get("prev-R1",{}).get("re_reviewed_sha") and m.get("carry-R2",{}).get("status")=="open" else 1)' "$latest" \
   && ok "fixed は再レビュー済み（prev-）、未処理は carry- で引き継ぐ（差分レビューでは同じ指摘が出直さないため）" || ng "引き継ぎ: $(jget must_address)"
+python3 -c 'import json,sys; m={i["id"]:i for i in json.load(open(sys.argv[1]))["must_address"]}; sys.exit(0 if m.get("carry-R2",{}).get("original_id")=="R2" else 1)' "$latest" \
+  && ok "引き継ぎ項目は元の ID を保持する" || ng "元の ID を保持していない"
 [ "$(jget verdict)" = "must-address" ] && ok "引き継いだ未処理の項目があれば must-address" || ng "verdict=$(jget verdict)"
 bash "$RI" --id carry-R2 --accepted --reason "呼び出し元 p0.js:3 で空文字を弾いている" >/dev/null 2>&1 && bash "$RI" --id carry-R2 --verifier upheld --note "検証: 成立" >/dev/null 2>&1 \
   && ok "引き継いだ未処理の項目は今の HEAD で片づけられる" || ng "carry-R2 を処理できない"
