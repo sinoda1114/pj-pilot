@@ -31,21 +31,12 @@ git worktree remove ../pj-pilot-<topic>   # マージ後に撤去
 
 - **誰も main に直接 commit / push しない**。例外なし。
 - 機能は feature ブランチ → **PR → マージ**。
-- push 前に **`/ai-review`（1 段ゲート・v3）** を通す。対象は `origin/HEAD` からのコミット済み差分全体。
-  ただし、差分が大きいブランチ（`escalation-rules` の `max_files` / `max_added` を超える）では、1 周目は全体を見て、
-  直しの 2 周目以降は**前回レビューした SHA から HEAD までの差分だけ**を見る（差分レビュー）。項目が片づいたら、
-  最後にもう 1 回全体を見る。必ず全体を見たいときは `/ai-review --full`。
-  内部で自前観点 own-review と Codex 純正 `codex exec review` を並列・独立に実行して突合し、
-  結論は `BLOCK` / `MUST-ADDRESS` / `PASS` の 3 段。高リスク差分（auth / payment / schema 等のパス、危険 API の追加行、
-  規模、セキュリティ指摘あり）はセキュリティの深掘り own-security を**機械判定で自動起動**する。人が別途叩く運用はしない。
-  `MUST-ADDRESS` は 1 件ずつ「直す」か「理由を記録して別サブエージェントが検証」して片づける。
-  高リスク項目の人の承認は、ユーザー自身が端末で `resolve-item.sh --approve-human` を実行する（AI は代行しない）。
-  結果は作業ツリーごとの git のディレクトリの中の `ai-review/latest.json`（`$(git rev-parse --absolute-git-dir)/ai-review/latest.json`）に記録され、pre-push フックが検査する
-  （未レビュー・`block`・`must-address` の未処理・昇格未実施・v2 の記録（`fix`）・全体のレビューを 2 回（最初と最後）経ていない差分レビューの記録は push 拒否）。
-- **クラウドセッションでは `/ai-review` が使えない**（Codex CLI 不在）。クラウドは `/code-review` 単独で確認し、
-  正式なゲートはローカルで `/ai-review` を通してから push する。
-  worktree 運用では skill を **worktree 側で実行**する（cwd の現在ブランチを見るため）。
-- 仕様: `.claude/skills/ai-review/SKILL.md`。設計根拠: `.claude/skills/ai-review/DESIGN-v3.md`。
+- 計画・設計・TDD・検証・レビューなど、コードを書く開発の進め方は **pstack**（poteto-mode）に従う。push 前の専用ゲートは置かない
+  （`/ai-review` と pre-push フックは 2026-12-15 に退役）。マージ前の CI 緑で担保する。
+  - Claude Code: `<pstack>/docs/harness/claude-code.md`（読み替え表）と `<pstack>/skills/poteto-mode/SKILL.md`（本体）を Read して従う。
+    `<pstack>` は `~/.claude/plugins/installed_plugins.json` の `pstack@cursor-plugins` の `installPath`。クラウドでは `.claude/pstack/`。
+  - Cursor: pstack プラグインをそのまま使う。
+  - 言語・確認の規律・スキーマ変更の承認・ブランチ運用は、`~/.claude/CLAUDE.md` と本リポの指示が pstack より優先する。
 - コンフリクトは feature 側で `git merge origin/main`（or rebase）して解消してから PR を出す。
 
 ## 3. デプロイは「git 駆動・単一オーナー」（手動 CLI 禁止）
