@@ -4,7 +4,7 @@
 **全コピー厳禁**（既存の `CLAUDE.md` / `.github` / `notes` を潰すため）。
 **不足ファイルを足し、既存ファイルには追記**して当てる。
 
-> 前提: 挙動ルール（worktree / 1 段ゲート（/ai-review） / デプロイ規律 / GitHub 正本 / Issue 管理 / 供給網）は
+> 前提: 挙動ルール（worktree / デプロイ規律 / GitHub 正本 / Issue 管理 / 供給網 / 開発の進め方は pstack）は
 > `~/.claude` グローバルに入れてあれば **この端末の全 PJ に自動適用済み**。
 > よって既存 PJ の後付けは、主に「**リポ同梱が必要なファイル**」の追加と、GitHub 側の初期設定。
 
@@ -46,8 +46,7 @@ for t in bug feature content i18n legal billing data mobile ops; do \
 - 既存のタスク台帳（巨大 Markdown 等）があれば、先頭に「現役正本ではない」と明記して凍結し、現役タスクだけ Issue / Project へ段階移行。
 
 ### 5. 取り込み
-差分は **`/ai-review` → commit → `/security-review` → PR → マージ** で入れる（＝テンプレ自身のルールで取り込む）。
-クラウドセッションでは `/ai-review`（Codex CLI 依存）が使えないため、ゲート1は `/code-review` で代替する。
+差分は **commit → push → PR → CI 緑 → マージ** で入れる（＝テンプレ自身のルールで取り込む）。
 
 ## チェックリスト
 - [ ] lockfile が `.gitignore` に入っていないか（入っていたら外す）
