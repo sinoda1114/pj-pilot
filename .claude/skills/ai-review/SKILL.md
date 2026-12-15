@@ -1,6 +1,6 @@
 ---
 name: ai-review
-description: Push 前の唯一の AI レビューゲート。同梱の自前観点（own-review、Opus 5.5）と Codex 純正 review（gpt-6-sol）をブラインドで並列起動し、指摘を和集合で突合して 3 段の結論（BLOCK / MUST-ADDRESS / PASS）を出し、Markdown/HTML レポートを .review-reports/ に保存する。高リスク差分はセキュリティの深掘り（own-security）を自動で追加起動し、--deep で 5 本に増やせる。MUST-ADDRESS は 1 件ずつ「直す」か「理由を記録して別のサブエージェントが検証」して片づける。Use when the user types /ai-review, or asks to "レビューして", "push 前に見て", "ブランチをレビュー", "未コミットをレビュー". Does NOT modify source code.
+description: Push 前の唯一の AI レビューゲート。同梱の自前観点（own-review、Opus 5.5）と Codex 純正 review（gpt-6.2-sol）をブラインドで並列起動し、指摘を和集合で突合して 3 段の結論（BLOCK / MUST-ADDRESS / PASS）を出し、Markdown/HTML レポートを .review-reports/ に保存する。高リスク差分はセキュリティの深掘り（own-security）を自動で追加起動し、--deep で 5 本に増やせる。MUST-ADDRESS は 1 件ずつ「直す」か「理由を記録して別のサブエージェントが検証」して片づける。Use when the user types /ai-review, or asks to "レビューして", "push 前に見て", "ブランチをレビュー", "未コミットをレビュー". Does NOT modify source code.
 metadata:
   author: sinoda
   version: 3.0.0
@@ -13,7 +13,7 @@ push 前の**唯一のゲート**。レビュー本体は書かない。同梱�
 ## 厳守事項
 
 - ソースコード・設定ファイル・lockfile を変更しない。コミット・push・PR 作成をしない（MUST-ADDRESS を「直す」のは、このスキルの外で作業中の AI が行う。§3.9）。
-- 書き込みは `.review-reports/` 配下のみ（レポート md/html、`items.json`、`latest.json`、各実行の生出力）。
+- 書き込みは `.review-reports/` 配下（レポート md/html、`items.json`、各実行の生出力）と、ゲートの記録 `latest.json`（作業ツリーごとの git のディレクトリの中の `ai-review/latest.json`。`record-gate.sh` と `resolve-item.sh` が書く）と、片づけの印の測定の記録（`~/.local/state/ai-review/labels.jsonl`、または絶対パスの `AI_REVIEW_LABELS`。`resolve-item.sh` が `label-log.py` で 1 行足す）のみ。
 - レビュー観点をこのスキルの手順に書き足さない。観点は `prompts/` の 2 本と Codex 純正 review が持つ。自分は**突合・記録・片づけの手順**だけを行う。
 - モデルと effort はスクリプト内で固定（§1.1）。セッションのモデルに関わらず固定値で走る。環境変数でも変えられない。
 - 自前観点は**スラッシュコマンドとして入れない**。`run-reviews.sh` が本文を `claude -p` に直接渡す。`~/.claude/commands/` の有無やユーザーのコマンド上書きに影響されない。
@@ -30,11 +30,13 @@ push 前の**唯一のゲート**。レビュー本体は書かない。同梱�
 | `scripts/escalation-check.sh` | 昇格判定（パス／追加行／規模／秘密情報）。JSON を返す。モデル不使用 |
 | `scripts/run-reviews.sh` | レビュアーの並列起動、判定表の検査と 1 回の再実行。`--security` で own-security 単独、`--deep` で 5 本 |
 | `scripts/gate.py` | 結論の下限（floor）・判定表の検査・記録・項目の処理の下請け（python3 標準ライブラリのみ） |
-| `scripts/record-gate.sh` | `latest.json` を書く（pre-push フックが読む） |
+| `scripts/record-gate.sh` | `latest.json` を書く（pre-push フックが読む）。置き場所は `$(git rev-parse --absolute-git-dir)/ai-review/latest.json`（チェックアウトや reset では作れない場所。作業ツリーの `.review-reports` に置くと、祖先のコミットに仕込んだ偽の記録が残りうる） |
 | `scripts/resolve-item.sh` | MUST-ADDRESS の 1 件の処理（fixed / accepted / 検証結果 / 人の承認）を記録する |
+| `scripts/label-log.py` | 片づけに付けた印（本物 / 不毛 / 誤検知）を `~/.local/state/ai-review/labels.jsonl` に溜め、`summary` で集計する（2026-12-10 からの測定用） |
 | `escalation-rules.txt` | 昇格パターンの既定。path ルールは「高リスク」の判定にも使う。プロジェクト追記は `.ai-review/escalation-rules.local.txt` |
 | `hooks/pre-push` | ブロック型フック（`~/.git-hooks/pre-push` に配置して使う） |
-| `scripts/test-gate.sh` / `scripts/test-isolation.sh` | 回帰テスト（ダミー実行とフィクスチャのみ。実モデルを呼ばない） |
+| `scripts/reports-guard.sh` | `.review-reports` を記録の置き場所として信用できるかの検査（3 つのスクリプトが読み込む。`hooks/pre-push` は単独で置かれるので写しを持つ） |
+| `scripts/test-gate.sh` / `scripts/test-isolation.sh` / `scripts/test-units.sh` / `scripts/test-labels.sh` | 回帰テスト（ダミー実行とフィクスチャのみ。実モデルを呼ばない。`test-units.sh` は端のケースの小さなテストで数秒で終わる） |
 | `scripts/probe-permissions.sh` | 実機の確認（実モデルを少し呼ぶ）。レビュアーの許可・拒否・設定の隔離が CLI で効いているかを、印のファイルの有無で確かめる。CLI の更新時と起動引数の変更時に回す |
 
 `$SKILL` = このスキルのディレクトリ（スキルを読み込んだときに示される Base directory。既定の導入先は `~/.claude/skills/ai-review`）として以下に記す。ユーザーにコマンドを示すときは、`$SKILL` を実際のパスに置き換える。
@@ -44,10 +46,10 @@ push 前の**唯一のゲート**。レビュー本体は書かない。同梱�
 | 名前（出力ファイル名） | 中身 | モデル / effort | いつ |
 |---|---|---|---|
 | `own-review` | `prompts/own-review.md` | claude-opus-5-5 / high | 毎回 |
-| `codex-review` | `codex exec review`（純正。独自の指示は渡さない） | gpt-6-sol / high | 毎回 |
+| `codex-review` | `codex exec review`（純正。独自の指示は渡さない） | gpt-6.2-sol / high | 毎回 |
 | `own-security` | `prompts/own-security.md` | claude-opus-5-5 / high | 昇格時（`--security`）と `--deep` |
-| `own-review-fable` | `prompts/own-review.md` | claude-fable-5-1 / high | `--deep` |
-| `codex-astra` | `codex exec review`（純正） | gpt-6-astra / high | `--deep` |
+| `own-review-fable` | `prompts/own-review.md` | claude-fable-5-2 / high | `--deep` |
+| `codex-astra` | `codex exec review`（純正） | gpt-6.2-astra / high | `--deep` |
 
 Claude 側の道具は `Read,Grep,Glob,読み取り系の git サブコマンド（diff / show / log / status / ls-files / rev-parse / blame / merge-base / cat-file）,Task,Agent,TodoWrite` に限り、`--permission-mode dontAsk` でそれ以外（書き込み・ネットワーク・git 以外のコマンド）を拒否させる。`--setting-sources "" --safe-mode --strict-mcp-config` でユーザー・プロジェクトの設定（allow ルール・フック・CLAUDE.md）と MCP を読ませない（レビュー対象に入った `.claude/settings.json` のフックや、ユーザーの allow ルールで許可リストを迂回させないため）。パッケージのインストールやネットワークへのアクセスはしない（プロンプトにも書いてある）。Codex は read-only サンドボックス。
 
@@ -57,8 +59,17 @@ Claude 側の道具は `Read,Grep,Glob,読み取り系の git サブコマンド
 |---|---|---|
 | `/ai-review`（既定） | `origin/HEAD`（merge-base）から HEAD までの**コミット済み差分** | push 前の必須ゲート |
 | `/ai-review --local` | 未コミット差分（staged + unstaged + untracked） | 途中の任意チェック。何度でも。push の根拠にはならない |
-| `/ai-review --deep` | 既定と同じ | 強化版。own-security（常に）・own-review × Fable 5.1・Codex × Astra を通常の 2 本と並列で足す（計 5 本）。`--local` とも併用できる |
+| `/ai-review --deep` | 既定と同じ | 強化版。own-security（常に）・own-review × Fable 5.2・Codex × Astra を通常の 2 本と並列で足す（計 5 本）。`--local` とも併用できる |
 | `/ai-review --security` | 既定と同じ | 深掘りだけを明示的に回す（通常は昇格で自動）。単独では push の根拠にならない（記録には通常の 2 本の `reviewed_sha.review` が要る） |
+| `/ai-review --full` | 既定と同じ | 差分レビューにせず、必ずブランチ全体を見る |
+
+**差分レビュー（大きいブランチの 2 周目以降）**: 差分が `escalation-rules` の `max_files` / `max_added` を超えるブランチでは、`run-reviews.sh` が範囲を自動で選ぶ（`$run/scope.json`。設計は `DESIGN-v3.md` §10）。
+- 1 周目は全体。前回の記録（`latest.json`）とつながる 2 周目以降は、**前回レビューした SHA から HEAD までの差分だけ**を見る。直しのたびにブランチ全体を見直して周回が延びるのを防ぐ。
+- 差分レビューで項目が片づいたら、次の実行で**最後に 1 回だけ全体**を見る。pre-push は、全体のレビューを 2 回（最初と最後）経ていない差分レビューの記録を通さない。最後の全体の後の直しは差分レビューで足りる。
+- 深掘り（own-security）も同じ範囲を見る。2 周目以降は、その周の差分が危険なパス・追加行（A・B 区分）に当たるか、セキュリティの指摘が出たときに加わる（§3.6）。規模（C 区分）では加わらない。
+- 1 周目で深掘りが加わったブランチは、最後の全体レビューでも必ず深掘りを加える（`escalation.json` に `F:chain` の理由が付く。`latest.json` の `chain_escalated`）。
+- 差分レビューでは、前回の未処理の項目を `carry-<ID>` として引き継ぐ（同じ指摘が出直さないため）。今の HEAD で §3.9 のとおり片づける。
+- 差分が小さいブランチは、今までどおり毎回全体を見る。
 
 既定モードでは、`run-reviews.sh` が常に HEAD の clean な worktree を一時的に作り、レビュアーはそこで動く（`status.txt` に `isolated:` の行が残る）。未コミットの変更も、レビュー中に別作業が書き換えた内容も、レビュー対象に混ざらない。`.env` や `node_modules` など ignore 済みの項目は本体へのリンクで用意される。初期化済みの submodule があるリポジトリだけは隔離せず、`status.txt` に `WARN` を残して元の作業ツリーで動く。理由と経緯は `DESIGN-v2.md` §12。
 
@@ -86,7 +97,7 @@ ts="$(date +%Y%m%d-%H%M%S)"; run=".review-reports/run-$ts"
 ```
 §3.3 の実行後に `cat "$run/escalation.json"` で判定を読む。
 - `error` があれば内容を伝えて中断。
-- `secret_paths` が空でなければ、`run-reviews.sh` が自分で Codex を起動しない（外部モデルに秘密情報を送らない。`UNAVAILABLE codex-review` として未取得の項目になる）。`--no-codex` を付けても同じく未取得の項目になる。ファイル名だけレポートに載せる。
+- `secret_paths` が空でなければ、`run-reviews.sh` が自分で Codex を起動しない（外部モデルに秘密情報を送らない。`UNAVAILABLE codex-review` として未取得の項目になる）。`--no-codex` を付けても同じく未取得の項目になる。ファイル名だけレポートに載せる。`.env` のテンプレート（`.env.example` / `.sample` / `.template` / `.dist`）は、共通ルールの `secret_exempt` で秘密情報から外す（高リスクのパスの判定には残る）。`secret_exempt` はプロジェクトの `escalation-rules.local.txt` では効かない。逆に、プロジェクトの `escalation-rules.local.txt` に `secret` で明示したパスは、`secret_exempt` より優先して秘密情報のまま扱う。
 - `escalate` と `reasons` を保持する（§3.6 で使う）。
 
 ### 3.3 レビュアーを並列起動（ブラインド）
@@ -95,6 +106,7 @@ $SKILL/scripts/run-reviews.sh --out "$run"                 # 既定（own-review
 $SKILL/scripts/run-reviews.sh --out "$run" --deep          # 強化版（5 本）
 $SKILL/scripts/run-reviews.sh --out "$run" --local         # --local
 ```
+- 範囲は自動で決まる（§2 の差分レビュー）。`status.txt` の `scope=` 行と `scope.json` の `why` を、レポートの「対象」に書く。全体を見たいときだけ `--full` を付ける。
 - **終了を待ってから次へ進む。** Bash ツールの上限（600 秒）より長くかかることがある（通常 2 本で 5〜7 分、`--deep` で 12 分前後）。上限を超えそうならバックグラウンドで起動し、完了の通知を待つ。途中で止めない（止まった run は `reviewed_sha.*` が書かれず、記録できない）。
 - `escalation.json` が run ディレクトリに無ければ、`run-reviews.sh` が自分で作る。記録（branch）はこれを必須にし、`escalate=true` を `--escalate false` で打ち消せない。
 - 自前観点の出力の最後の行は `VERDICT: X`（機械が読む）。無ければ結論の節の最も重い語を採る（止める側）。
@@ -171,14 +183,21 @@ $SKILL/scripts/record-gate.sh --verdict <pass|must-address|block> --items "$run/
 ### 3.9 MUST-ADDRESS の片づけ（C 案）
 結論が `must-address` なら、作業中の AI（このセッション）が 1 件ずつ片づける。一覧は `$SKILL/scripts/resolve-item.sh --list`。各項目は次のどちらかにする。
 
+どちらにするときも、`--label` で指摘の値打ちを 1 つ選んで付ける（必須。2026-12-10 から 2 週間の測定で、2 系統の構成を見直す材料にする）。
+- `real`（本物）: 直す価値のある問題だった
+- `noise`（不毛）: 指摘は正しいが、直す価値が無い（好みの差、起きても害が小さい、など）
+- `fp`（誤検知）: そもそも問題ではない（コードを読み違えている、など）
+
+直したかどうかとは別に、指摘そのものの値打ちで選ぶ。不毛と分かっていて直した場合は `--fixed --label noise` にする。迷ったら、直さなかった場合に困るかで決める。記録は `~/.local/state/ai-review/labels.jsonl` に 1 行ずつ溜まり、`$SKILL/scripts/label-log.py summary [--since YYYY-MM-DD]` で集計できる。集計では、同じ指摘（共通の git ディレクトリ・最初に記録した HEAD・元の ID が同じ。worktree や `carry-` をまたいでも 1 件）を処理し直した行は最後の印だけを数え、検証で理由が退けられた accepted の印は数えず、gate.py が自動で作った項目（`auto-`）は別に数え、「両方」は Claude 系（own-*）と Codex 系（codex-*）の両方が挙げた指摘を指す。記録には指摘の要約の全文を残さず（ハッシュのみ）、作業ツリーの中を指す記録先には書かない。印はゲートを受ける側の自己申告なので、測定の結果でゲートを変える前に、fp・noise の印をいくつか抜き取って人が確かめる。測定が終わったら記録は消してよい。
+
 **A. 直す（fixed）**
 1. コードを直して commit する。
-2. `$SKILL/scripts/resolve-item.sh --id <ID> --fixed --note "<何を直したか>"`
+2. `$SKILL/scripts/resolve-item.sh --id <ID> --fixed --label real|noise|fp --note "<何を直したか>"`
 3. `/ai-review` を**新しい HEAD で再実行**する。再実行で同じ問題が出なければ `prev-<ID>` として再レビュー済みになる。出れば新しい項目として open に戻る。fixed のまま再実行しなければ push は通らない。
 
 **B. 直さない（accepted）**
 1. 理由を、コードで確かめられる形で書く（例「呼び出し元 `src/x.ts:12` で空配列を弾いている」）。「たぶん大丈夫」「今は起きない」は理由にならない（プロンプトの §3.2 と同じ基準）。
-   `$SKILL/scripts/resolve-item.sh --id <ID> --accepted --reason "<理由>"`
+   `$SKILL/scripts/resolve-item.sh --id <ID> --accepted --label real|noise|fp --reason "<理由>"`
 2. **作業の文脈を持たない別のサブエージェント**を新しく起動し（Agent ツール。このセッションの会話や作業内容を渡さない）、理由がコードで成り立つかを検証させる。渡すのは項目（file・line・summary・レビュアーの根拠の原文）と理由だけ。指示は悲観的に書く: 「この理由は誤っている前提で、レビューした版のコードを読んで反証を探せ（branch モードは HEAD のコード `git show HEAD:<path>`。`--local` モードは作業ツリーのファイルと `git diff --cached` / `git diff`。未コミットの変更は HEAD に無いので、HEAD だけを読んではいけない）。反証が無く、理由がコードで示せる場合だけ upheld、それ以外は rejected と根拠を返せ。コードは変更するな」。
 3. 結果を記録する。
    `$SKILL/scripts/resolve-item.sh --id <ID> --verifier upheld|rejected --note "<サブエージェントの結論の要約>"`
@@ -210,7 +229,7 @@ $SKILL/scripts/record-gate.sh --verdict <pass|must-address|block> --items "$run/
 ## 対象
 - Base: origin/main (merge-base abc1234) → HEAD def5678 / branch feat/xxx
 - 変更: N files, +A/-D
-- 実行: own-review (claude-opus-5-5/high, 1m30s) ‖ codex-review (gpt-6-sol/high, 1m20s) [‖ own-security ‖ own-review-fable ‖ codex-astra]
+- 実行: own-review (claude-opus-5-5/high, 1m30s) ‖ codex-review (gpt-6.2-sol/high, 1m20s) [‖ own-security ‖ own-review-fable ‖ codex-astra]
 - 判定表: 全ファイルあり / 再実行 1 回で補完 / 判定なし（要確認）: path/a, path/b
 - レビュー対象外: .env（秘密情報のため Codex 未送信）
 
@@ -256,10 +275,11 @@ pre{background:var(--code-bg);color:var(--code-fg);padding:14px 16px;border-radi
 @media print{body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact;}.card{break-inside:avoid;}}
 ```
 
-## 5. `latest.json`（pre-push フックが読む）
+## 5. `latest.json`（pre-push フックが読む。置き場所は git のディレクトリの中の `ai-review/latest.json`）
 ```json
 {
   "version": 3, "head_sha": "…", "branch": "feat/x", "mode": "branch",
+  "scope": "full|incremental", "since_sha": "…（incremental のとき）", "chain_base": "…", "full_count": 1,
   "verdict": "pass|must-address|block", "floor_verdict": "…",
   "deep": false, "deep_recommended": true, "deep_recommend_reasons": ["…"],
   "escalate": true, "escalation_done": true, "skipped_by_user": false,
@@ -275,14 +295,16 @@ pre{background:var(--code-bg);color:var(--code-fg);padding:14px 16px;border-radi
 ```
 `status` は `open` / `fixed` / `accepted`。`verifier` は `pending` / `upheld` / `rejected`。高リスクの承認は `approved_by: "human"` と `approval_note`。
 
-フックの拒否条件: `head_sha ≠ push 対象 SHA` / `verdict = block` / `verdict = must-address` で処理済みでない項目がある / `mode ≠ branch` / `escalate かつ 未実施かつ 未スキップ` / verdict が不正（v2 の `fix` を含む）。処理済みとは「`fixed` で再レビュー済み（`re_reviewed_sha` = レビュー済み SHA）」または「`accepted` かつ `verifier = upheld` かつ（高リスクでない、または `approved_by = human`）」。緊急回避は `AI_REVIEW_BYPASS=1 git push`、コードでないリポジトリは `git config ai-review.skip true`。
+フックの拒否条件: `head_sha ≠ push 対象 SHA` / `verdict = block` / `verdict = must-address` で処理済みでない項目がある / `mode ≠ branch` / `escalate かつ 未実施かつ 未スキップ` / verdict が不正（v2 の `fix` を含む）/ `scope = incremental` かつ `full_count < 2`（最後の全体レビューがまだ）。処理済みとは「`fixed` で再レビュー済み（`re_reviewed_sha` = レビュー済み SHA）」または「`accepted` かつ `verifier = upheld` かつ（高リスクでない、または `approved_by = human`）」。緊急回避は `AI_REVIEW_BYPASS=1 git push`、コードでないリポジトリは `git config ai-review.skip true`。
 
 ## 6. pre-push フック導入（初回のみ案内）
-配布リポジトリの `install.sh` で入れるよう案内する（前提の確認、スキルの導入、フックへのスキルの場所の埋め込み、既存のフックとの競合の確認を行う）。スクリプトを使えないときの手作業:
+配布リポジトリの `install.sh` で入れるよう案内する（前提の確認、スキルの導入、フックへのスキルの場所の埋め込み、既存のフックとの競合の確認を行う）。プラグインでスキルを入れた場合は `install.sh --hook-only`（フックだけ）。スクリプトを使えないときの手作業（`$SKILL` は英数字・`/._-` と空白だけのパスであること。`|` や `"` などを含むと、埋め込みが壊れる）:
 ```bash
+mkdir -p ~/.git-hooks
 sed "s|__AI_REVIEW_SKILL_DIR__|$SKILL|" "$SKILL/hooks/pre-push" > ~/.git-hooks/pre-push && chmod +x ~/.git-hooks/pre-push
 git config --global core.hooksPath ~/.git-hooks
 ```
+すでにグローバルの `core.hooksPath` が別の場所にあるときは、`~/.git-hooks` ではなくその場所に置く（`git config --global --includes --get core.hooksPath` で確かめる）。
 既存の `~/.git-hooks/pre-push` がある場合は上書き前に内容を見せ、ユーザーの了解を得る。このフックは、ゲートを通した後に各リポジトリの `.git/hooks/pre-push` を呼び継ぐ。v2 のフックのままだと `must-address` を不正な verdict として拒むので、v3 に入れ替えるよう案内する。
 
 ## 7. エラーハンドリング
@@ -297,6 +319,7 @@ git config --global core.hooksPath ~/.git-hooks
 | `TABLE-INCOMPLETE` | 再実行でも判定表が埋まらなかった。欠けたファイルは記録時に「判定なし（要確認）」の MUST-ADDRESS 項目になる。§3.9 で片づける（そのファイルを自分で読んで理由を書き、検証を通す） |
 | `record-gate.sh` が「〜の結論は … ですが、source に … を含む項目がありません」で止まる | そのレビュアーの BLOCK / MUST-ADDRESS の指摘を書き起こし忘れている。`items.json` に足して記録し直す |
 | `record-gate.sh` が「レビューした SHA と HEAD が違う」「reviewed_sha.review が見つからない」で止まる | 前者はレビュー中に HEAD が動いた。後者は `--report` の渡し忘れ。記録せず、前者は回し直し、後者は `--report` を付けて記録し直す |
+| `status.txt` の FAILED に「モデルを使えないことを示す語（model_not_found か model is not supported）がある」 | そのレビュアーだけが未取得。原因とは限らない（レビュー中のログに同じ語が出ることもある）ので、`.err` で確かめる。モデルを使えなかったのなら、Codex CLI が古い（gpt-6.2-* は 0.169.0 以上が要る）か、アカウントでそのモデルを使えない。`codex --version` が古ければ更新（`codex update`、npm 版は `npm install -g @openai/codex`）して回し直すよう案内する。ほかのレビュアーの結果はそのまま使い、二重化が欠けたことを結論に書く |
 | `codex` 未導入・失敗・タイムアウト | その旨を明記し Claude 側だけで続行。二重化できていないことを結論に書く |
 | `claude` 側が失敗・タイムアウト | 同様に Codex 側だけで続行 |
 | 全部失敗 | 下限が `block` になる。そのまま記録して中断 |

@@ -41,3 +41,11 @@ pj-pilot（`pj-pilot.vercel.app`）の AI 向けプロジェクト指示。
 - AI 検証は `tsc` / `eslint` / `test` で行う（手動確認をユーザーに丸投げしない）。
 - `.env.local` は触らない・中身を出力しない（本番 env は Vercel ダッシュボードが正本）。
 - シークレット（API キー・トークン）はログ / 出力に出さない。必要なら redact する。
+
+## テストの絞り込み実行（Vitest）
+
+- 作業中の確認は、影響を受けるテストだけに絞ってよい。
+  - `npx vitest run --changed`: 未コミットの変更が影響するテスト
+  - `npx vitest run --changed origin/HEAD`: 既定ブランチとの差分が影響するテスト
+  - Vitest 5.1 以上のみ: `npx vitest run --since-last-run`（前回実行以降の変更と前回の失敗。実験的機能。4.x 以下では `Unknown option` で止まる）
+- push 前・CI では絞らず全件を流す。

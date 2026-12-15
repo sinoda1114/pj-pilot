@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ai-review-managed-hook
+# ai-review-record: git-dir
 # /ai-review v3 pre-push ゲート（ブロック型）
 #
-# .review-reports/latest.json を検査し、以下なら push を拒否する:
+# 記録（作業ツリーごとの git のディレクトリの中の ai-review/latest.json）を検査し、以下なら push を拒否する:
 #   1. latest.json が無い、または head_sha が今の HEAD と一致しない（レビュー未実施／古い）
 #   2. verdict が block
 #   3. verdict が must-address で、must_address の項目に未処理のものがある。処理済みとみなすのは次のどちらか:
@@ -11,6 +12,7 @@
 #   4. escalate=true かつ escalation_done=false かつ skipped_by_user=false（昇格未実施）
 #   5. mode が branch でない（--local の記録は未コミット差分しか見ていないため push の根拠にしない）
 #   6. verdict が pass / must-address / block 以外（v2 の記録 fix を含む。再実行を求める）
+#   7. scope が incremental（差分レビュー）で、full_count（全体レビューの回数）が 2 未満（最後の全体レビューが要る）
 #
 # 項目の検査に python3 を使う（must-address のときだけ）。見つからなければ拒否する（黙って通さない）。
 #
@@ -25,13 +27,16 @@ hook_args=("$@")
 # ゲートを通したら、リポジトリ自身の .git/hooks/pre-push を呼び継ぐ（グローバルの core.hooksPath にすると、
 # git はリポジトリの .git/hooks を使わなくなるため。ここで呼び継がないと、各リポジトリの検査が黙って止まる）
 pass() {
-  local h; h="$(git rev-parse --git-common-dir 2>/dev/null)/hooks/pre-push"
+  # git のディレクトリを確かめられなければ呼び継がない（空のまま "/hooks/pre-push" を組み立てて実行しない）
+  local gd; gd="$(git rev-parse --git-common-dir 2>/dev/null)" && [ -n "$gd" ] || exit 0
+  local h="$gd/hooks/pre-push"
   if [ -x "$h" ] && ! [ "$h" -ef "$0" ]; then
     # パイプではなく一時ファイルで渡す（呼び継いだフックが入力を読まずに終わると、pipefail で失敗と誤読するため）
-    local in; in="$(mktemp "${TMPDIR:-/tmp}/ai-review-prepush.XXXXXX")" || exit 1
-    printf '%s\n' "$input" > "$in"
-    "$h" ${hook_args[@]+"${hook_args[@]}"} < "$in"; local rc=$?
-    rm -f "$in"; exit $rc
+    pass_in="$(mktemp "${TMPDIR:-/tmp}/ai-review-prepush.XXXXXX")" || exit 1
+    trap 'rm -f "$pass_in"' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM   # シグナルで止まっても一時ファイルを残さない
+    [ -n "$input" ] && printf '%s\n' "$input" > "$pass_in"   # 入力が空なら空のまま渡す（空行を 1 行渡さない）
+    "$h" ${hook_args[@]+"${hook_args[@]}"} < "$pass_in"; local rc=$?
+    exit $rc
   fi
   exit 0
 }
@@ -44,8 +49,13 @@ pass() {
 skill_dir="__AI_REVIEW_SKILL_DIR__"
 case "$skill_dir" in __*) skill_dir="$HOME/.claude/skills/ai-review" ;; esac
 
-repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
-cd "$repo_root" || exit 0
+# 作業ツリーが無いのは bare リポジトリだけのはず。bare なら呼び継ぐ。そうでなければ確かめられないので止める
+if ! repo_root="$(git rev-parse --show-toplevel 2>/dev/null)"; then
+  [ "$(git rev-parse --is-bare-repository 2>/dev/null)" = "true" ] && pass
+  echo "[ai-review] 拒否: 作業ツリーの場所が分からないので、記録を確かめられません（作業ツリーの中から push してください）" >&2
+  exit 1
+fi
+cd "$repo_root" || { echo "[ai-review] 拒否: 作業ツリーのルート（${repo_root}）に移れません" >&2; exit 1; }
 
 # push 対象の sha を全て集める。削除（全ゼロ）は対象外。
 # 現在の HEAD と比較するだけでは `git push origin other-branch` や
@@ -60,14 +70,52 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 done <<< "$input"
 [ -z "$(printf '%s' "$push_shas" | tr -d '[:space:]')" ] && pass
 
-# レビュー対象のコミットに .review-reports が入っていれば、その記録は信用しない
-if [ -L .review-reports ] || [ "$(git ls-files -z 2>/dev/null | tr '\0' '\n' | grep -ciE '(^|/)\.review-reports(/|$)')" != "0" ]; then
-  echo "[ai-review] 拒否: .review-reports がシンボリックリンクか、git で追跡されています。記録を信用できません" >&2
+# レビュー対象のコミットに .review-reports が入っていれば、その記録は信用しない。
+# 中身は scripts/reports-guard.sh の写し（このフックは ~/.git-hooks に単独で置かれ、スキルのファイルを読めないため。直すときは両方直す）。
+# 索引だけでなく、push するコミットのツリーも見る（git rm --cached で外しただけのコミット済みの .review-reports を見落とさない）
+reports_unreadable() {  # コミットを読めなければ信用しない（ツリーを読めるかは、呼び出し元で 1 回だけ読むときに見る）
+  ! git rev-parse -q --verify "$1^{commit}" >/dev/null 2>&1
+}
+reports_why=""
+reports_untrusted() {
+  local -x LC_ALL=C   # 言語設定に左右されない（不正なバイトの名前で tr などが途中で止まらない）
+  git ls-files -z >/dev/null 2>&1 || { reports_why=index; return 0; }   # 索引を読めなければ信用しない
+  local pat='(^|/)\.review-reports(/|$)' c n
+  [ -L .review-reports ] && return 0
+  [ "$(git ls-files -z 2>/dev/null | tr '\0' '\n' | grep -ciE "$pat")" != "0" ] && return 0
+  # ファイルシステムの上で .review-reports と同じ実体になる別名で追跡されているもの（大文字小文字・Unicode の同一視）
+  local first
+  while IFS= read -r first; do
+    [ -n "$first" ] && [ "$first" != ".review-reports" ] && [ "./$first" -ef "./.review-reports" ] && return 0
+  done < <(git ls-files -z 2>/dev/null | tr '\0' '\n' | cut -d/ -f1 | LC_ALL=C sort -u)
+  for c in $push_shas; do
+    reports_unreadable "$c" && { reports_why=unreadable; return 0; }
+    n="$(git ls-tree -r -z --name-only "$c" 2>/dev/null | tr '\0' '\n' | grep -ciE "$pat"; echo " ${PIPESTATUS[0]}")"
+    [ "${n##* }" = "0" ] || { reports_why=unreadable; return 0; }
+    [ "${n%%[!0-9]*}" != "0" ] && return 0
+  done
+  return 1
+}
+if reports_untrusted; then
+  if [ "$reports_why" = "index" ]; then
+    echo "[ai-review] 拒否: 索引（.git/index）を読めないので、.review-reports が追跡されていないかを確かめられません（git status で確かめてください）" >&2
+  elif [ "$reports_why" = "unreadable" ]; then
+    echo "[ai-review] 拒否: push するコミットのツリーを読めないので、.review-reports が含まれていないかを確かめられません（git fsck で確かめてください）" >&2
+  else
+    echo "[ai-review] 拒否: .review-reports がシンボリックリンクか、git で追跡されています。記録を信用できません" >&2
+  fi
   exit 1
 fi
-f=".review-reports/latest.json"
+# 記録は、チェックアウトや reset では作れない git のディレクトリの中に置く（scripts/reports-guard.sh の record_file の写し）。
+# 作業ツリーの .review-reports/latest.json は読まない（祖先のコミットに仕込まれた偽の記録が、reset の後に残りうる）
+gd="$(git rev-parse --absolute-git-dir 2>/dev/null)" || { echo "[ai-review] 拒否: git のディレクトリを確かめられません" >&2; exit 1; }
+f="$gd/ai-review/latest.json"
 if [ ! -f "$f" ]; then
-  echo "[ai-review] 拒否: $f がありません。push 前に /ai-review を実行してください" >&2
+  if [ -f .review-reports/latest.json ]; then
+    echo "[ai-review] 拒否: 記録の置き場所が変わりました（作業ツリーの .review-reports から git のディレクトリの中へ）。/ai-review を回し直してください" >&2
+  else
+    echo "[ai-review] 拒否: 記録（${f}）がありません。push 前に /ai-review を実行してください" >&2
+  fi
   exit 1
 fi
 
@@ -99,6 +147,18 @@ esac
 if [ "$mode" != "branch" ]; then
   echo "[ai-review] 拒否: 記録が mode='$mode' です（--local の結果は push ゲートに使えません）。/ai-review（既定モード）を実行してください" >&2
   exit 1
+fi
+
+# 差分レビュー（前回レビューした SHA からの差分だけを見た記録）は、全体のレビューを最初と最後の 2 回
+# 経ていなければ通さない（差分レビューは、触っていないコードとの組み合わせを見直さない。DESIGN-v3.md §10）
+scope="$(get scope)"; full_count="$(get full_count)"
+if [ "$scope" = "incremental" ]; then
+  case "$full_count" in ''|*[!0-9]*) full_count=0 ;; esac
+  if [ "$full_count" -lt 2 ]; then
+    echo "[ai-review] 拒否: 直近の記録は差分レビューです。push の前に最後の全体レビューが要ります。" >&2
+    echo "  未処理の項目があれば、先に片づけてください（resolve-item.sh --list）。片づいていれば、/ai-review の再実行で自動で全体を見ます" >&2
+    exit 1
+  fi
 fi
 
 # push する各 ref の sha を、レビュー済み SHA と突き合わせる
@@ -135,7 +195,7 @@ if [ "$verdict" = "must-address" ]; then
   fi
   # -I（isolated）で cwd を sys.path に入れず PYTHON* も無視し、cwd もリポジトリの外にする。
   # リポジトリ直下の json.py などを import させない（フックは全リポジトリで動く。2026-09-23 に実測）
-  left="$(cd / && "$py" -I - "$repo_root/$f" "$head_sha" <<'PY'
+  left="$(cd / && "$py" -I - "$f" "$head_sha" <<'PY'
 import json, sys
 try:
     rec = json.load(open(sys.argv[1], encoding="utf-8"))

@@ -7,10 +7,12 @@
 #     --local        未コミット差分（staged + unstaged + untracked）を対象にする
 #     --rules        共通ルール（既定: このスクリプトと同じディレクトリの ../escalation-rules.txt）
 #     --local-rules  プロジェクト追記（既定: $PWD/.ai-review/escalation-rules.local.txt、無ければ無視）
+#     --no-size      規模（max_files / max_added）では昇格させない。同じブランチの 2 周目以降に使う
+#                    （規模による深掘りは 1 周目で済んでいる。DESIGN-v3.md §10）
 #
 # 出力: JSON 1 行を stdout に出す。
-#   {"escalate":true|false,"reasons":[...],"secret_paths":[...],"files":N,"added":N,"base":"..."}
-# 終了コード: 0 = 判定完了（escalate の真偽は JSON で見る）、2 = git 取得失敗
+#   {"escalate":true|false,"reasons":[...],"secret_paths":[...],"files":N,"added":N,"base":"...","size_skipped":true|false}
+# 終了コード: 0 = 判定完了（escalate の真偽は JSON で見る）、2 = git 取得失敗、またはルールの不正
 #
 # bash 3.2（macOS 既定）で動く。連想配列・mapfile は使わない。
 set -uo pipefail
@@ -20,6 +22,7 @@ rules="$here/../escalation-rules.txt"
 local_rules="$PWD/.ai-review/escalation-rules.local.txt"
 base=""
 mode="branch"
+no_size=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -27,6 +30,7 @@ while [ $# -gt 0 ]; do
     --local) mode="local"; shift ;;
     --rules) rules="$2"; shift 2 ;;
     --local-rules) local_rules="$2"; shift 2 ;;
+    --no-size) no_size=true; shift ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -117,8 +121,8 @@ read_rules() {
     kind="${line%%[[:space:]]*}"
     pat="${line#*[[:space:]]}"
     pat="$(printf '%s' "$pat" | sed 's/^[[:space:]]*//')"
-    if [ "${secret_only:-0}" = "1" ] && [ "$kind" != "secret" ]; then continue; fi
-    if [ "${secret_only:-0}" = "0" ] && [ "$kind" = "secret" ]; then continue; fi
+    if [ "${secret_only:-0}" = "1" ] && [ "$kind" != "secret" ] && [ "$kind" != "secret_exempt" ]; then continue; fi
+    if [ "${secret_only:-0}" = "0" ] && { [ "$kind" = "secret" ] || [ "$kind" = "secret_exempt" ]; }; then continue; fi
     case "$kind" in
       path)
         hit="$(printf '%s\n' "$files" | grep -iE -m1 -- "$pat" || true)"
@@ -131,9 +135,28 @@ read_rules() {
         [ -n "$hit" ] && add_reason "B:content:$(trunc_chars "$hit")"
         ;;
       secret)
+        # 共通ルールとプロジェクトのルールの一致は分けて持つ。secret_exempt は共通ルールの一致にだけ効かせ、
+        # プロジェクトが secret で明示したもの（外部へ送らない指定）は除外で消さない
         hit="$(printf '%s\n' "$files" | grep -iE -- "$pat" || true)"
-        [ -n "$hit" ] && secret_paths="$secret_paths
+        if [ -n "$hit" ]; then
+          if [ "$f" = "$rules" ]; then
+            secret_paths="$secret_paths
 $hit"
+          else
+            local_secret_paths="$local_secret_paths
+$hit"
+          fi
+        fi
+        ;;
+      secret_exempt)
+        # 共通ルール（~/.claude 側）に書いたものだけ効かせる。プロジェクトのルールはレビュー対象の木にあり、
+        # PR が自分で書き足せるため、そこからは秘密情報の判定を外させない（足す方向の secret だけ受ける）
+        if [ "$f" = "$rules" ]; then
+          secret_exempts="$secret_exempts
+$pat"
+        else
+          echo "WARN: プロジェクトのルール（${f}）の secret_exempt は無視します（共通ルールにだけ書けます）" >&2
+        fi
         ;;
       max_files) max_files="$pat" ;;
       max_added) max_added="$pat" ;;
@@ -146,9 +169,29 @@ $hit"
 # こうしないと、tracked な .env の行が content ルールに一致したとき、その本文が
 # reasons に入りレポートと外部モデルへ流出する（SKILL.md は「ファイル名だけ」と規定）。
 secret_only=1
+secret_exempts=""
+local_secret_paths=""
 read_rules "$rules"
 read_rules "$local_rules"
 secret_only=0
+# 共通ルールの secret に一致したパスのうち、secret_exempt（共通ルールのみ）に一致するものを外す。
+# プロジェクトのルールの secret 一致は除外の後に足す（プロジェクトの明示が共通の除外より優先）
+# grep の終了コード 2 以上（パターンが不正）を「一致なし」と取り違えると、secret_paths が空になり
+# 秘密情報が全部外れて外部モデルへ送られる。その場合は判定せずに止める（run-reviews.sh は記録させない）
+while IFS= read -r ex; do
+  [ -n "$ex" ] || continue
+  filtered="$(printf '%s\n' "$secret_paths" | grep -viE -- "$ex")"; rc=$?
+  if [ $rc -gt 1 ]; then
+    # stdout は呼び出し側が失敗時に捨てるので、status.txt に残る stderr にも出す
+    echo "ERROR: secret_exempt のパターンが不正です: ${ex}" >&2
+    echo '{"error":"secret_exempt のパターンが不正です（escalation-rules.txt を確認してください）"}'
+    exit 2
+  fi
+  secret_paths="$filtered"
+done <<EXEOF
+$secret_exempts
+EXEOF
+secret_paths="$(printf '%s\n%s\n' "$secret_paths" "$local_secret_paths" | awk 'NF && !seen[$0]++')"
 
 content_lines="$added_lines"
 if [ -n "$(printf '%s' "$secret_paths" | tr -d '[:space:]')" ]; then
@@ -187,8 +230,10 @@ reasons=""
 read_rules "$rules"
 read_rules "$local_rules"
 
+if [ "$no_size" = "false" ]; then
 [ -n "$max_files" ] && [ "$file_count" -gt "$max_files" ] && add_reason "C:size:files=$file_count>$max_files"
 [ -n "$max_added" ] && [ "$added_count" -gt "$max_added" ] && add_reason "C:size:added=$added_count>$max_added"
+fi
 
 # JSON 文字列のエスケープ。制御文字を必ず潰す。
 # 生のタブ・改行が混じると JSON が壊れ、SKILL.md §3.2 がこれを読めずゲートの
@@ -228,6 +273,6 @@ EOF
 escalate=false
 [ -n "$(printf '%s' "$reasons" | sed '/^$/d')" ] && escalate=true
 
-printf '{"escalate":%s,"reasons":%s,"secret_paths":%s,"files":%s,"added":%s,"base":"%s"}\n' \
+printf '{"escalate":%s,"reasons":%s,"secret_paths":%s,"files":%s,"added":%s,"base":"%s","size_skipped":%s}\n' \
   "$escalate" "$(to_json_array "$reasons")" "$(to_json_array "$secret_paths")" \
-  "$file_count" "$added_count" "$(json_escape "$base")"
+  "$file_count" "$added_count" "$(json_escape "$base")" "$no_size"

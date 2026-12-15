@@ -1,0 +1,2 @@
+# npm audit の例外リスト（書式と判定は sinoda1114/ci-standard の README「audit の例外リスト」）。
+# GHSA-ID              期限        理由

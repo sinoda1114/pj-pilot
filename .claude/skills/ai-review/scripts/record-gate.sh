@@ -17,7 +17,7 @@
 # reviewed_sha.* と HEAD を照合する）。レビューを回していない「差分なし」の記録だけは --no-diff を付け、
 # origin/HEAD との間に本当に差分が無いことを確かめて記録する。
 #
-# 書き先: $PWD/.review-reports/latest.json（HEAD の SHA を自動で記録）
+# 書き先: 作業ツリーごとの git のディレクトリの中の ai-review/latest.json（reports-guard.sh の record_file。HEAD の SHA を自動で記録）
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -64,11 +64,10 @@ cd "$(git rev-parse --show-toplevel)" || { echo "cannot cd to repo root" >&2; ex
 # 出力がリポジトリの外や意図しない場所に書かれる。レビュー対象を信頼しない前提なので、見つけたら止める
 guard_reports_dir() {
   local top="$1"
-  # どの階層でも、大文字小文字を区別せずに見る（macOS の既定のファイルシステムは大文字小文字を区別しない）。
-  # grep -q は途中で読むのをやめ、pipefail の下で上流が SIGPIPE で失敗扱いになるので、-c で最後まで読む
-  if [ -L "$top/.review-reports" ] || [ "$(git -C "$top" ls-files -z 2>/dev/null | tr '\0' '\n' | grep -ciE '(^|/)\.review-reports(/|$)')" != "0" ]; then
-    echo "リポジトリの .review-reports がシンボリックリンクか、git で追跡されています（サブディレクトリ・大文字小文字違いを含む）。レビューの出力を書けません。" >&2
-    echo "レビュー対象のコミットに .review-reports が含まれていないか確かめてください。" >&2
+  # 検査の中身は reports-guard.sh（索引に加えて、コミットのツリーも見る）
+  . "$here/reports-guard.sh" || { echo "同梱の reports-guard.sh を読み込めません。.review-reports を確かめられないので止めます" >&2; exit 1; }   # 読めないまま検査を素通りしない
+  if reports_untrusted "$top"; then
+    reports_untrusted_message
     exit 1
   fi
 }
@@ -104,11 +103,43 @@ if [ "$mode" = "branch" ]; then
       echo "比較範囲の起点（reviewed_base.review）か、origin/HEAD との merge-base が見つかりません。" >&2
       exit 1
     fi
+    # 差分レビュー（scope.json の scope=incremental）の起点は、前回レビューした SHA（scope.json の since）。
+    # それが本当に前回の記録の head_sha かは gate.py record が確かめる
+    want_base="$dmb"
+    if [ -f "$report_dir/scope.json" ]; then
+      inc_since="$("$py" -I -c 'import json,sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+print(d.get("since") or "" if d.get("scope") == "incremental" else "")' "$report_dir/scope.json" 2>/dev/null)" || {
+        echo "run ディレクトリの scope.json を読めません。/ai-review を回し直してください" >&2; exit 1; }
+      [ -n "$inc_since" ] && want_base="$inc_since"
+      # 差分レビューの記録は、効いている pre-push が差分レビューの決まり（全体レビュー 2 回 = full_count）を知っているときだけ
+      # 受け付ける。古いフックはこの決まりを知らないので、全体を 1 回しか経ていない記録でも push を通してしまう
+      if [ -n "$inc_since" ]; then
+        hp="$(hooks_dir)" || { echo "効いている pre-push の置き場所を確かめられません" >&2; exit 1; }   # reports-guard.sh
+        # 古い ai-review のフックかは、実行権に関係なく先に見る（実行権を付けると、古いフックのまま効きはじめるため）
+        if [ -f "$hp/pre-push" ] && grep -q 'ai-review-managed-hook' "$hp/pre-push" && ! grep -q 'full_count' "$hp/pre-push"; then
+          echo "効いている pre-push（$hp/pre-push）が古い ai-review のフックで、差分レビューの記録を正しく検査できません。" >&2
+          echo "スキルの hooks/pre-push に入れ替えてから記録し直してください（SKILL.md §6）。" >&2
+          exit 1
+        elif [ -f "$hp/pre-push" ] && [ ! -x "$hp/pre-push" ]; then
+          echo "[ai-review] 注意: 効いている場所の pre-push（$hp/pre-push）に実行権がありません。git は動かさないので、push のゲートが効いていません（chmod +x が要ります）" >&2
+        elif [ -f "$hp/pre-push" ] && ! grep -q 'ai-review-managed-hook' "$hp/pre-push"; then
+          echo "[ai-review] 注意: 効いている pre-push（$hp/pre-push）は ai-review のフックではありません。push のゲートが効いていない可能性があります" >&2
+        elif [ ! -f "$hp/pre-push" ]; then
+          echo "[ai-review] 注意: 効いている場所（${hp}）に pre-push がありません。push のゲートが効いていません（SKILL.md §6）" >&2
+        fi
+      fi
+    fi
     for f in "$report_dir"/reviewed_base.*; do
       [ -f "$f" ] || continue
-      if [ "$(head -n 1 "$f")" != "$dmb" ]; then
-        echo "レビューした比較範囲の起点（$(head -c 7 "$f")、$(basename "$f")）が、$dbase との merge-base（${dmb:0:7}）と違います。" >&2
-        echo "既定の比較元（--base を付けない）で /ai-review を回し直してください。" >&2
+      if [ "$(head -n 1 "$f")" != "$want_base" ]; then
+        if [ -n "${inc_since:-}" ]; then
+          echo "レビューした比較範囲の起点（$(head -c 7 "$f")、$(basename "$f")）が、差分レビューの起点（scope.json の since: ${inc_since:0:7}）と違います。" >&2
+          echo "レビューの後に latest.json が変わったか、run が途中で作り直されました。/ai-review を回し直してください。" >&2
+        else
+          echo "レビューした比較範囲の起点（$(head -c 7 "$f")、$(basename "$f")）が、$dbase との merge-base（${dmb:0:7}）と違います。" >&2
+          echo "既定の比較元（--base を付けない）で /ai-review を回し直してください。" >&2
+        fi
         exit 1
       fi
     done
@@ -134,21 +165,30 @@ if [ "$mode" = "branch" ] && [ "$no_diff" != "true" ] && [ "$done_flag" = "true"
   fi
 fi
 branch="$(git rev-parse --abbrev-ref HEAD)"
+# 差分レビューのチェーン（gate.py が前回の記録とのつながりを確かめる）
+cbase="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+chain_mb="$([ -n "$cbase" ] && git merge-base "$cbase" HEAD 2>/dev/null || true)"
+rec="$(record_file)" || { echo "git のディレクトリを確かめられないので、記録の置き場所を決められません" >&2; exit 1; }
+prev_head="$(sed -n 's/.*"head_sha": *"\([0-9a-f]*\)".*/\1/p' "$rec" 2>/dev/null | head -1)"
+prev_anc=false
+[ -n "$prev_head" ] && git merge-base --is-ancestor "$prev_head" HEAD 2>/dev/null && prev_anc=true
 
-mkdir -p .review-reports
+mkdir -p "$(dirname "$rec")"
 # 値は --x=値 の形で渡す（- で始まる理由を argparse がオプションと取り違えないように）
 set -- record --verdict="$verdict" --head="$sha" --branch="$branch" --mode="$mode" \
   --escalate="$escalate" --escalation-done="$done_flag" --skipped-by-user="$skipped" \
-  --reason="$reason" --report="$report" --previous .review-reports/latest.json \
-  --rules "$here/../escalation-rules.txt" --rules ".ai-review/escalation-rules.local.txt"
+  --reason="$reason" --report="$report" --previous "$rec" \
+  --rules "$here/../escalation-rules.txt" --rules ".ai-review/escalation-rules.local.txt" \
+  --merge-base="$chain_mb" --prev-ancestor="$prev_anc"
 [ -n "$items" ] && set -- "$@" --items="$items"
 [ -n "$report_dir" ] && set -- "$@" --run "$report_dir"
 [ "$no_diff" = "true" ] && set -- "$@" --no-diff
-tmp=".review-reports/latest.json.tmp.$$"
+tmp="$(mktemp "$(dirname "$rec")/latest.json.tmp.XXXXXX")" || exit 1
 if ! "$py" -I "$here/gate.py" "$@" > "$tmp"; then
   rm -f "$tmp"; echo "記録しませんでした（上のエラーを直して記録し直す）" >&2; exit 1
 fi
 # 途中で落ちて壊れた latest.json を残さないよう、書き終えてから置き換える
-mv "$tmp" .review-reports/latest.json
+mv "$tmp" "$rec"
+warn_old_hook   # 古い版のフックが入っていれば、ゲートが正しく働かないことと入れ直しを知らせ、古い場所の記録を消す
 # 表示は要約だけにし、制御文字（C0・C1）を潰す（latest.json の値はレビュー対象のファイル名などを含む）
-"$py" -I "$here/gate.py" resolve --latest .review-reports/latest.json --list
+"$py" -I "$here/gate.py" resolve --latest "$rec" --list
