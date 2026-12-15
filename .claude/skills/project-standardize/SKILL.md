@@ -67,7 +67,7 @@ ls scripts/fill-placeholders.sh 2>/dev/null               # テンプレ由来�
   `ANTHROPIC_API_KEY` のプレースホルダ行を追加する（実キーは書かない）。
   不要な PJ では聞くだけで追加しない（最小依存主義）
 
-TDD をデフォルトの開発方式とする前提。実装時は `tdd-workflow` / `e2e-testing` skill を活用する。
+開発の進め方（テストの書き方・検証を含む）は pstack に従う。E2E の実装では `e2e-testing` skill を参照してよい。
 
 ## 2. プレースホルダ穴埋め
 
@@ -88,7 +88,7 @@ grep -RIn "{{" AGENTS.md CLAUDE.md README.md notes/ 2>/dev/null || echo "残り�
 ## 3. GitHub 初期セットアップ
 
 ```bash
-# origin/HEAD（/ai-review が必要とする）
+# origin/HEAD（既定ブランチとの差分を取るときに参照する）
 git remote set-head origin -a
 ```
 
