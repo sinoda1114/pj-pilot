@@ -73,13 +73,7 @@ DB スキーマはコミット前にユーザーへ差分を提示して承認�
 
 `main` への直接コミットは禁止。`git fetch origin` してから `origin/main` 起点で feature ブランチを切る。
 
-push 前のゲート:
-
-1. `/ai-review`（ローカル）または `/code-review`（クラウドセッション。Codex CLI が無いため） —
-   差分のレビュー
-2. コミット
-3. `/security-review` — ブランチ全体のセキュリティ深掘り（`origin/HEAD` が必要。
-   新しい clone では先に `git remote set-head origin -a`）
+検証とレビューは pstack の進め方に従う（push 前の `/ai-review` ゲートは 2026-12-15 に退役）。
 
 ## 技術上の注意点
 
@@ -103,13 +97,12 @@ push 前のゲート:
 |---|---|---|
 | 最初 | `project-bootstrap` | 残りの立ち上げ。Project 作成、Vercel 連携、プロジェクト固有 CLAUDE.md |
 | 計画時 | `plan` | 実装計画。スキーマ案・画面構成・手順・リスクを固める |
-| 実装時 | `tdd-workflow` | テスト先行。検証はエージェント自身が実行し PASS/FAIL を提示する |
+| 実装時 | pstack（`poteto-mode`） | 計画・テスト・検証・レビューの進め方。検証はエージェント自身が実行し PASS/FAIL を提示する |
 | 実装時 | `vercel-react-best-practices` | Next.js / React のパフォーマンス指針 |
 | 実装時 | `frontend-patterns` | React 状態管理・データ取得のパターン |
 | UI設計時 | `frontend-design` | 汎用テンプレ然としない画面を作るための指針 |
 | 設計判断で迷ったら | `council` | 複数案のトレードオフを構造化して比較する |
-| コミット前 | `ai-review` | 未コミット差分の二重レビュー（ゲート1） |
-| push 前 | `security-review` | ブランチ全体のセキュリティ深掘り（ゲート2） |
+| push 前（任意） | `security-review` | ブランチ全体のセキュリティ深掘り |
 
 ## クラウドセッションでの制約
 

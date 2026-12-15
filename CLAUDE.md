@@ -1,7 +1,7 @@
 # pj-pilot — Claude 用プロジェクト指示
 
 **運用ルール（HOW）の正本は [`AGENTS.md`](./AGENTS.md) と [`notes/`](./notes/)。**
-worktree フロー / 1 段ゲート（/ai-review） / TDD / E2E / タスク管理 / デプロイ規律はそちらに従うこと。
+worktree フロー / 開発の進め方（pstack） / E2E / タスク管理 / デプロイ規律はそちらに従うこと。
 ここには、クラウドセッション（Claude Code on the web）で特に効かせたい項目を再掲する。
 
 > クラウドセッションではグローバル `~/.claude/CLAUDE.md` もプラグインもロードされない
@@ -43,13 +43,10 @@ worktree フロー / 1 段ゲート（/ai-review） / TDD / E2E / タスク管�
 
 ユーザーに質問・選択肢を提示するときは **番号を振る**（回答しやすさのため）。
 
-## 開発の標準: TDD
+## 開発の進め方は pstack に従う
 
-- 実装の前に「何をもって成功とするか」を定義し、検証手段を先に用意する。
-- Red → Green → Refactor。
-- **検証は自分で実行する。** 「試してください」とユーザーに丸投げしない。
-  テストを書いて走らせ、PASS/FAIL を提示する。
-- 計測手段そのものの信頼性を先に確かめる（古い値を返すキャッシュ等に注意）。
+- 計画・設計・テスト・検証・レビューの進め方は pstack に従う。クラウドでは `.claude/pstack/docs/harness/claude-code.md` と `.claude/pstack/skills/poteto-mode/SKILL.md` を Read して従う（Skill ツールからは呼べない）。
+- **検証は自分で実行する。** 「試してください」とユーザーに丸投げしない。テストを書いて走らせ、PASS/FAIL を提示する。
 
 ## E2E テスト
 
@@ -160,7 +157,7 @@ UI・見た目に影響する変更で PR を作るときは、変更前後の�
 | 除外項目 | 理由 |
 |---|---|
 | rtk（Rust Token Killer）経由のコマンド書き換え | サンドボックスにバイナリなし |
-| `/ai-review`（Codex 二重レビュー） | Codex CLI 不在。gate 1 は `/code-review` で代替 |
+| pstack の interrogate の Codex 審査員 | Codex CLI 不在。Claude の審査員だけで回す |
 | git worktree による並行作業の物理分離 | 使い捨てサンドボックスでは不要 |
 | デプロイ実行（wrangler / vercel / npm run deploy） | 認証情報なし。PR までで止める |
 | ローカル MCP（computer-use / iOS Simulator / terminal / playwright） | サンドボックスから利用不可 |
