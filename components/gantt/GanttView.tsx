@@ -281,8 +281,8 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
     taskId: string,
     deltaDays: number,
     isResize: boolean,
-    beforeStart: Date | undefined,
-    beforeEnd: Date | undefined,
+    beforeStart: Date | null | undefined,
+    beforeEnd: Date | null | undefined,
     bypassSync: boolean,
   ) {
     const action = isResize ? resizeTaskEndAction : moveTaskAction;
