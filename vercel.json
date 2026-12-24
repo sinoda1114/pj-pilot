@@ -1,3 +1,8 @@
 {
-  "crons": [{ "path": "/api/cron/purge-trash", "schedule": "0 18 * * *" }]
+  "crons": [{ "path": "/api/cron/purge-trash", "schedule": "0 18 * * *" }],
+  "git": {
+    "deploymentEnabled": {
+      "dependabot/**": false
+    }
+  }
 }

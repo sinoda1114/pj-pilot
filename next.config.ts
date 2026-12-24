@@ -54,6 +54,15 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
+  // Vercel の関数は glibc 環境で動くため、musl 用と wasm 用のネイティブバイナリは使われない。
+  // 同梱するとデプロイごとに Function Storage（無料枠 10GB）を消費するので除外する。
+  outputFileTracingExcludes: {
+    "/*": [
+      "**/node_modules/@libsql/linux-x64-musl/**",
+      "**/node_modules/@img/*linuxmusl*/**",
+      "**/node_modules/@img/sharp-wasm32/**",
+    ],
+  },
   reactStrictMode: true,
   // next dev が CLAUDE.md に Next.js 破壊的変更の注意書きを自動追記する機能を無効化する。
   // このリポジトリの CLAUDE.md はユーザーが管理するクラウドセッション運用ルールのため、
