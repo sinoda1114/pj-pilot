@@ -277,4 +277,39 @@ test.describe("絞り込み", () => {
     await expect(page.getByTestId("board-count-todo")).toHaveText("3");
     await expect(page.getByTestId("board-filter-status")).toBeHidden();
   });
+
+  test("絞り込み中にカードを動かしても、隠れているカードとの並びが崩れない", async ({ page }) => {
+    const project = await createProject(
+      handle.db,
+      { userId: session.userId },
+      { name: `E2E 絞り込み中の移動 ${Date.now()}` },
+    );
+    for (const [boardOrder, priority] of (["urgent", "high", "high"] as const).entries()) {
+      await createTask(handle.db, { userId: session.userId }, project.id, {
+        title: ["隠れる", "上", "下"][boardOrder]!,
+        startDate: "2026-08-01",
+        endDate: "2026-08-05",
+        status: "todo",
+        priority,
+        boardOrder,
+      });
+    }
+
+    await page.goto(`/projects/${project.id}/board`);
+    await page.getByTestId("board-filter-priority").getByRole("combobox").click();
+    await page.getByRole("option", { name: "高", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => columnTitles(page, "todo")).toEqual(["上", "下"]);
+
+    await keyboardDrag(page, "下", "ArrowUp", 1);
+    await expect.poll(() => columnTitles(page, "todo")).toEqual(["下", "上"]);
+
+    await expect
+      .poll(async () => {
+        await page.reload();
+        await expect(page.getByTestId("board-count-todo")).toHaveText("3");
+        return columnTitles(page, "todo");
+      })
+      .toEqual(["隠れる", "下", "上"]);
+  });
 });
