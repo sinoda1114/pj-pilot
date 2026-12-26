@@ -25,8 +25,9 @@ import { createDependency, deleteDependency } from "../../../../lib/dependencies
 import { NotFoundError, ValidationError } from "../../../../lib/errors";
 import { toDependencies, toScheduleTasks } from "../../../../lib/scheduling/adapter";
 import { persistPropagateResult } from "../../../../lib/scheduling/persist";
-import { moveTask, resizeTaskEnd } from "../../../../lib/scheduling/propagate";
-import type { PropagateResult } from "../../../../lib/scheduling/types";
+import { moveTask, resizeTaskEnd, resizeTaskStart } from "../../../../lib/scheduling/propagate";
+import type { DateChange, PropagateResult, TaskChange } from "../../../../lib/scheduling/types";
+import { MAX_UNDO_CHANGES } from "../../../../lib/scheduling/undo";
 import { recomputeAndPersistAncestorSummaries } from "../../../../lib/tasks/summary";
 
 export type PropagateActionResult =
@@ -51,24 +52,27 @@ function toActionError(error: unknown): { ok: false; message: string } | never {
 /** 100年分。通常のドラッグ操作ではまず到達しない、妥当な範囲の上限。 */
 const MAX_DELTA_DAYS = 36500;
 
-/**
- * 1回の Undo で受け付ける変更件数の上限。
- *
- * 正規の payload は「直前1回の伝播結果」なので、1プロジェクトのタスク数を超えることは
- * ない。上限が無いと、同じ id を並べた配列を1回 POST するだけで「要素数 × 2 本」の SQL
- * （`persistPropagateResult` の UPDATE と、要素ごとに別トランザクションで走る
- * `recomputeAndPersistAncestorSummaries`）が発行できてしまう。Server Action の本文は
- * 既定 1MB まで載るため、監査では 961KB の1リクエストで **42 秒・約24,000本の SQL** が
- * 走ることを実測した。本番は Vercel の関数時間と Turso の行課金に直撃する。
- */
-const MAX_UNDO_CHANGES = 500;
+const PROPAGATE = {
+  move: moveTask,
+  resizeStart: resizeTaskStart,
+  resizeEnd: resizeTaskEnd,
+};
+
+/** クライアントから送り返された日付の組。値の妥当性は呼び出し側で確かめる。 */
+function parseDateChange(value: unknown): DateChange {
+  const { startDate, endDate } = (value ?? {}) as Record<string, unknown>;
+  if (typeof startDate !== "string" || typeof endDate !== "string") {
+    throw new ActionInputError("元に戻す内容が不正です");
+  }
+  return { startDate, endDate };
+}
 
 async function runPropagation(
   rawProjectId: unknown,
   rawTaskId: unknown,
   deltaDays: number,
   bypassSync: boolean,
-  kind: "move" | "resize",
+  kind: keyof typeof PROPAGATE,
 ): Promise<PropagateActionResult> {
   try {
     requireLogin(await getSession());
@@ -113,10 +117,10 @@ async function runPropagation(
       bypassSync,
     };
 
-    const result = kind === "move" ? moveTask(input) : resizeTaskEnd(input);
+    const result = PROPAGATE[kind](input);
 
     // 「終了日 ≧ 開始日」は全 CRUD 経路が守っている不変条件（`lib/tasks/service.ts` の
-    // `assertValidDateRange`）。リサイズは終了日だけを Δ シフトするため、大きく縮める
+    // `assertValidDateRange`）。リサイズは片方の端だけを Δ シフトするため、大きく縮める
     // 値を渡すと逆転した日付をそのまま書き込めてしまう（実測: -30 で
     // 2026-08-10〜2026-07-13）。SVAR 側にバー幅の clamp があるため Gantt の UI からは
     // 起こせないが、Server Action は直接呼べる公開エンドポイントなので、
@@ -125,7 +129,7 @@ async function runPropagation(
     // で弾くため UI からは直せなくなる。
     // 判定は**操作対象のタスク1件だけ**を見る。
     //
-    // 逆転を新たに作れるのはリサイズ（終了日だけを Δ シフトする）の対象タスクに限られる。
+    // 逆転を新たに作れるのはリサイズ（片方の端だけを Δ シフトする）の対象タスクに限られる。
     // 後続タスクは start/end を同じ Δ だけずらすので区間の長さが変わらず、サマリーの
     // 日付は子から導出した結果でしかない。
     //
@@ -179,13 +183,25 @@ export async function resizeTaskEndAction(
   deltaDays: number,
   bypassSync: boolean,
 ): Promise<PropagateActionResult> {
-  return runPropagation(projectId, taskId, deltaDays, bypassSync, "resize");
+  return runPropagation(projectId, taskId, deltaDays, bypassSync, "resizeEnd");
+}
+
+/** タスクバーの左端のリサイズ確定（開始日のみΔシフトし、後続は動かさない）。 */
+export async function resizeTaskStartAction(
+  projectId: unknown,
+  taskId: unknown,
+  deltaDays: number,
+  bypassSync: boolean,
+): Promise<PropagateActionResult> {
+  return runPropagation(projectId, taskId, deltaDays, bypassSync, "resizeStart");
 }
 
 /**
- * 直前1回の伝播を取り消す（§5.4）。クライアントが保持している「変更前の日付」を
- * そのまま書き戻すだけで、再度伝播ロジックを走らせるわけではない
+ * 直前1回の伝播を取り消す（§5.4）。クライアントが保持している伝播結果
+ * （`TaskChange[]`）の `before` を書き戻すだけで、再度伝播ロジックを走らせるわけではない
  * （取り消し操作自体が新たな依存連動を引き起こすと直感に反するため）。
+ * 現在の日付が `after` と違うタスクが1件でもあれば、その後の変更を上書きしないよう
+ * 全体を取り消さない。
  * 日付を戻した後、影響を受けたタスクの祖先サマリーを再計算する。
  */
 export async function undoDateChangesAction(
@@ -209,17 +225,18 @@ export async function undoDateChangesAction(
     // 同じ id が並んでいても書き戻す結果は変わらないため、ここで一意化して
     // 「要素数ぶんの UPDATE + 祖先再集計」が増幅しないようにする。
     // 重複があれば最後の1件を採用する（正規の payload に重複は現れない）。
-    const normalized = new Map<string, { id: string; startDate: string; endDate: string }>();
+    const normalized = new Map<string, TaskChange>();
     for (const entry of changes) {
       if (typeof entry !== "object" || entry === null) {
         throw new ActionInputError("元に戻す内容が不正です");
       }
       const value = entry as Record<string, unknown>;
       const id = assertValidId(value.id, "changes[].id");
-      if (typeof value.startDate !== "string" || typeof value.endDate !== "string") {
-        throw new ActionInputError("元に戻す内容が不正です");
-      }
-      normalized.set(id, { id, startDate: value.startDate, endDate: value.endDate });
+      normalized.set(id, {
+        id,
+        before: parseDateChange(value.before),
+        after: parseDateChange(value.after),
+      });
     }
     const uniqueChanges = [...normalized.values()];
 
@@ -251,24 +268,28 @@ export async function undoDateChangesAction(
     // 終了日 ≧ 開始日 は全経路で守っている不変条件（`lib/tasks/service.ts` の
     // `assertValidDateRange`）。ここだけ抜けていると逆転した日付を注入され、Gantt の
     // 描画と伝播計算が壊れたうえ、フォームが弾くので UI からは直せなくなる。
-    const validTaskIds = new Set(dbTasks.map((t) => t.id));
+    const tasksById = new Map(dbTasks.map((t) => [t.id, t]));
     const isInvalid = applicable.some(
-      (c) =>
-        !validTaskIds.has(c.id) ||
-        !isValidDateOnly(c.startDate) ||
-        !isValidDateOnly(c.endDate) ||
-        c.endDate < c.startDate,
+      ({ id, before }) =>
+        !tasksById.has(id) ||
+        !isValidDateOnly(before.startDate) ||
+        !isValidDateOnly(before.endDate) ||
+        before.endDate < before.startDate,
     );
     if (isInvalid) {
       throw new ValidationError("元に戻す内容が不正です");
     }
 
+    const changedSince = applicable.some(({ id, after }) => {
+      const current = tasksById.get(id);
+      return current?.startDate !== after.startDate || current?.endDate !== after.endDate;
+    });
+    if (changedSince) {
+      throw new ValidationError("移動の後に日付が変更されたタスクがあるため、元に戻せません");
+    }
+
     await persistPropagateResult(db, {
-      changes: applicable.map((c) => ({
-        id: c.id,
-        before: { startDate: c.startDate, endDate: c.endDate },
-        after: { startDate: c.startDate, endDate: c.endDate },
-      })),
+      changes: applicable.map(({ id, before, after }) => ({ id, before: after, after: before })),
       skipped: [],
       summaryUpdates: [],
     });

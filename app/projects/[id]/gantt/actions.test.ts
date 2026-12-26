@@ -36,6 +36,7 @@ vi.mock("next/cache", () => ({
 const {
   moveTaskAction,
   resizeTaskEndAction,
+  resizeTaskStartAction,
   undoDateChangesAction,
   createDependencyAction,
   deleteDependencyAction,
@@ -178,6 +179,32 @@ describe("app/projects/[id]/gantt/actions", () => {
     });
   });
 
+  describe("resizeTaskStartAction", () => {
+    it("開始日だけをΔシフトし、後続は動かさない", async () => {
+      state.session = SESSION;
+      const { a, b } = await setupProjectWithChain();
+
+      const result = await resizeTaskStartAction(projectId, a.id, 1, false);
+
+      expect(result.ok).toBe(true);
+      const [resized] = await handle.db.select().from(tasks).where(eq(tasks.id, a.id));
+      const [successor] = await handle.db.select().from(tasks).where(eq(tasks.id, b.id));
+      expect(resized).toMatchObject({ startDate: "2026-08-02", endDate: "2026-08-03" });
+      expect(successor).toMatchObject({ startDate: "2026-08-04", endDate: "2026-08-06" });
+    });
+
+    it("開始日が終了日より後になるリサイズは拒否し、DBを変更しない", async () => {
+      state.session = SESSION;
+      const { a } = await setupProjectWithChain();
+
+      const result = await resizeTaskStartAction(projectId, a.id, 3, false);
+
+      expect(result.ok).toBe(false);
+      const [unchanged] = await handle.db.select().from(tasks).where(eq(tasks.id, a.id));
+      expect(unchanged).toMatchObject({ startDate: "2026-08-01", endDate: "2026-08-03" });
+    });
+  });
+
   describe("resizeTaskEndAction の不変条件", () => {
     it("終了日が開始日より前になるリサイズは拒否し、DBを変更しない", async () => {
       // SVAR 側にバー幅の clamp があるため Gantt UI からは起こせないが、
@@ -201,8 +228,16 @@ describe("app/projects/[id]/gantt/actions", () => {
       await moveTaskAction(projectId, a.id, 3, false);
 
       const result = await undoDateChangesAction(projectId, [
-        { id: a.id, startDate: "2026-08-01", endDate: "2026-08-03" },
-        { id: b.id, startDate: "2026-08-04", endDate: "2026-08-06" },
+        {
+          id: a.id,
+          before: { startDate: "2026-08-01", endDate: "2026-08-03" },
+          after: { startDate: "2026-08-04", endDate: "2026-08-06" },
+        },
+        {
+          id: b.id,
+          before: { startDate: "2026-08-04", endDate: "2026-08-06" },
+          after: { startDate: "2026-08-07", endDate: "2026-08-09" },
+        },
       ]);
 
       expect(result.ok).toBe(true);
@@ -210,6 +245,28 @@ describe("app/projects/[id]/gantt/actions", () => {
       const [restoredB] = await handle.db.select().from(tasks).where(eq(tasks.id, b.id));
       expect(restoredA).toMatchObject({ startDate: "2026-08-01", endDate: "2026-08-03" });
       expect(restoredB).toMatchObject({ startDate: "2026-08-04", endDate: "2026-08-06" });
+    });
+
+    it("移動の後に日付が変わったタスクがあれば、どのタスクも戻さない", async () => {
+      state.session = SESSION;
+      const { a, b } = await setupProjectWithChain();
+      const moved = await moveTaskAction(projectId, a.id, 3, false);
+      if (!moved.ok) throw new Error("unreachable");
+      await handle.db
+        .update(tasks)
+        .set({ startDate: "2026-09-01", endDate: "2026-09-02" })
+        .where(eq(tasks.id, b.id));
+
+      const result = await undoDateChangesAction(projectId, moved.result.changes);
+
+      expect(result).toEqual({
+        ok: false,
+        message: "移動の後に日付が変更されたタスクがあるため、元に戻せません",
+      });
+      const [keptA] = await handle.db.select().from(tasks).where(eq(tasks.id, a.id));
+      const [keptB] = await handle.db.select().from(tasks).where(eq(tasks.id, b.id));
+      expect(keptA).toMatchObject({ startDate: "2026-08-04", endDate: "2026-08-06" });
+      expect(keptB).toMatchObject({ startDate: "2026-09-01", endDate: "2026-09-02" });
     });
 
     it("他プロジェクトのタスクIDを含む場合は失敗し、そのタスクのDBを変更しない（IDOR対策）", async () => {
@@ -233,8 +290,16 @@ describe("app/projects/[id]/gantt/actions", () => {
       }
 
       const result = await undoDateChangesAction(projectId, [
-        { id: a.id, startDate: "2026-08-01", endDate: "2026-08-03" },
-        { id: otherTask.id, startDate: "1999-01-01", endDate: "1999-01-02" },
+        {
+          id: a.id,
+          before: { startDate: "2026-08-01", endDate: "2026-08-03" },
+          after: { startDate: "2026-08-01", endDate: "2026-08-03" },
+        },
+        {
+          id: otherTask.id,
+          before: { startDate: "1999-01-01", endDate: "1999-01-02" },
+          after: { startDate: "2026-08-01", endDate: "2026-08-05" },
+        },
       ]);
 
       expect(result.ok).toBe(false);
@@ -250,7 +315,11 @@ describe("app/projects/[id]/gantt/actions", () => {
       const { a } = await setupProjectWithChain();
 
       const result = await undoDateChangesAction(projectId, [
-        { id: a.id, startDate: "not-a-date", endDate: "2026-08-03" },
+        {
+          id: a.id,
+          before: { startDate: "not-a-date", endDate: "2026-08-03" },
+          after: { startDate: "2026-08-01", endDate: "2026-08-03" },
+        },
       ]);
 
       expect(result.ok).toBe(false);
@@ -264,7 +333,11 @@ describe("app/projects/[id]/gantt/actions", () => {
       const { a } = await setupProjectWithChain();
 
       const result = await undoDateChangesAction(projectId, [
-        { id: a.id, startDate: "2031-01-01", endDate: "2030-01-02" },
+        {
+          id: a.id,
+          before: { startDate: "2031-01-01", endDate: "2030-01-02" },
+          after: { startDate: "2026-08-01", endDate: "2026-08-03" },
+        },
       ]);
 
       expect(result.ok).toBe(false);
@@ -284,8 +357,16 @@ describe("app/projects/[id]/gantt/actions", () => {
 
       const result = await undoDateChangesAction(projectId, [
         // 削除済み a のスナップショットは逆転したまま
-        { id: a.id, startDate: "2026-08-10", endDate: "2026-07-13" },
-        { id: b.id, startDate: "2026-08-04", endDate: "2026-08-06" },
+        {
+          id: a.id,
+          before: { startDate: "2026-08-10", endDate: "2026-07-13" },
+          after: { startDate: "2026-08-01", endDate: "2026-08-03" },
+        },
+        {
+          id: b.id,
+          before: { startDate: "2026-08-04", endDate: "2026-08-06" },
+          after: { startDate: "2026-08-04", endDate: "2026-08-06" },
+        },
       ]);
 
       expect(result.ok).toBe(true);
@@ -303,8 +384,16 @@ describe("app/projects/[id]/gantt/actions", () => {
       await handle.db.update(tasks).set({ deletedAt: new Date() }).where(eq(tasks.id, a.id));
 
       const result = await undoDateChangesAction(projectId, [
-        { id: a.id, startDate: "1999-01-01", endDate: "1999-01-02" },
-        { id: b.id, startDate: "2026-08-04", endDate: "2026-08-06" },
+        {
+          id: a.id,
+          before: { startDate: "1999-01-01", endDate: "1999-01-02" },
+          after: { startDate: "2026-08-01", endDate: "2026-08-03" },
+        },
+        {
+          id: b.id,
+          before: { startDate: "2026-08-04", endDate: "2026-08-06" },
+          after: { startDate: "2026-08-04", endDate: "2026-08-06" },
+        },
       ]);
 
       expect(result.ok).toBe(true);
@@ -398,7 +487,12 @@ describe("app/projects/[id]/gantt/actions", () => {
       const { project, b } = await setupProjectWithChain();
       const [c] = await handle.db
         .insert(tasks)
-        .values({ projectId: project.id, title: "C", startDate: "2026-08-07", endDate: "2026-08-09" })
+        .values({
+          projectId: project.id,
+          title: "C",
+          startDate: "2026-08-07",
+          endDate: "2026-08-09",
+        })
         .returning();
       if (!c) {
         throw new Error("Failed to create test task");
@@ -510,8 +604,8 @@ describe("app/projects/[id]/gantt/actions", () => {
       // 「要素数 × 2 本」の SQL を発行できてしまうため、件数で止める。
       const payload = Array.from({ length: 501 }, () => ({
         id: a.id,
-        startDate: "2026-01-01",
-        endDate: "2026-01-02",
+        before: { startDate: "2026-01-01", endDate: "2026-01-02" },
+        after: { startDate: "2026-08-01", endDate: "2026-08-03" },
       }));
 
       const result = await undoDateChangesAction(projectId, payload);
@@ -527,8 +621,8 @@ describe("app/projects/[id]/gantt/actions", () => {
 
       const payload = Array.from({ length: 100 }, () => ({
         id: a.id,
-        startDate: "2026-01-01",
-        endDate: "2026-01-02",
+        before: { startDate: "2026-01-01", endDate: "2026-01-02" },
+        after: { startDate: "2026-08-01", endDate: "2026-08-03" },
       }));
 
       const result = await undoDateChangesAction(projectId, payload);
@@ -541,8 +635,30 @@ describe("app/projects/[id]/gantt/actions", () => {
     it.each([
       ["配列でない", "not-an-array"],
       ["要素が null", [null]],
-      ["要素の id が非文字列", [{ id: {}, startDate: "2026-01-01", endDate: "2026-01-02" }]],
-      ["要素の日付が非文字列", [{ id: "x", startDate: 1, endDate: 2 }]],
+      [
+        "要素の id が非文字列",
+        [
+          {
+            id: {},
+            before: { startDate: "2026-01-01", endDate: "2026-01-02" },
+            after: { startDate: "2026-01-01", endDate: "2026-01-02" },
+          },
+        ],
+      ],
+      [
+        "要素の日付が非文字列",
+        [
+          {
+            id: "x",
+            before: { startDate: 1, endDate: 2 },
+            after: { startDate: "2026-01-01", endDate: "2026-01-02" },
+          },
+        ],
+      ],
+      [
+        "要素に変更後の日付がない",
+        [{ id: "x", before: { startDate: "2026-01-01", endDate: "2026-01-02" } }],
+      ],
     ])("undo の changes が %s なら throw せず ok:false を返す", async (_label, payload) => {
       state.session = SESSION;
       await setupProjectWithChain();
