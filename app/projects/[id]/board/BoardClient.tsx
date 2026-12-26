@@ -19,7 +19,8 @@ import {
   DndContext,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   closestCorners,
   useDroppable,
   useSensor,
@@ -138,10 +139,14 @@ export function BoardClient({
   }
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(MouseSensor, {
       // クリック（カードを開く操作）とドラッグを区別する。この距離を超えて初めて
       // ドラッグ開始とみなす。0 のままだと Drawer が開けなくなる。
       activationConstraint: { distance: 5 },
+    }),
+    useSensor(TouchSensor, {
+      // すぐに動かした指はスクロールとして扱い、長押しだけをドラッグにする。
+      activationConstraint: { delay: 200, tolerance: 8 },
     }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
@@ -260,7 +265,9 @@ export function BoardClient({
 
     const fromStatus = task.status as BoardStatus;
     const overId = String(over.id);
-    // 列そのものに落ちた場合は末尾へ、カードの上に落ちた場合はそのカードの位置へ。
+    // 列そのものか、別の列のカードより下の余白に落ちた場合は末尾へ、カードの上に
+    // 落ちた場合はそのカードの位置へ。余白でも `over` は最も近いカードになるため、
+    // 掴んだカードの中心で見分ける。
     //
     // **絞り込み中でも必ず `columns`（絞り込み前の全件）から index を取ること。**
     // `visibleColumns`（見た目の並び）から取ると、隠れているカードの分だけ位置が
@@ -271,9 +278,16 @@ export function BoardClient({
     // 表示中のカードは当然その列の全件にも含まれる。したがって
     // `columns[toStatus].indexOf(overId)` は常に見つかり、しかもそれは
     // 「掴んだカードを、そのカードが今いる絶対位置へ置く」という意図どおりの値になる。
-    const toIndex = (BOARD_STATUSES as readonly string[]).includes(overId)
-      ? columns[toStatus].length
-      : columns[toStatus].indexOf(overId);
+    const dragged = active.rect.current.translated;
+    const droppedBelowCards =
+      fromStatus !== toStatus &&
+      visibleColumns[toStatus].at(-1) === overId &&
+      dragged !== null &&
+      dragged.top + dragged.height / 2 > over.rect.bottom;
+    const toIndex =
+      droppedBelowCards || (BOARD_STATUSES as readonly string[]).includes(overId)
+        ? columns[toStatus].length
+        : columns[toStatus].indexOf(overId);
 
     if (pendingMoveCount === 0) {
       savedTasksRef.current = tasks;
@@ -544,6 +558,9 @@ function SortableTaskCard({
         transition,
         // ドラッグ中の実体は DragOverlay 側に出すので、元の位置は薄く残す。
         opacity: isDragging ? 0.4 : 1,
+        // 長押しでドラッグを始めるため、文字の選択と iOS のメニューを出さない。
+        userSelect: "none",
+        WebkitTouchCallout: "none",
       }}
       {...attributes}
       {...listeners}

@@ -101,6 +101,10 @@ describe("board/filter", () => {
       ).toEqual(["t4", "t5"]);
     });
 
+    it("「担当者なし」の値は、前後の空白を除いて保存される担当者名と衝突しない", () => {
+      expect(UNASSIGNED_ASSIGNEE.trim()).not.toBe(UNASSIGNED_ASSIGNEE);
+    });
+
     it("「担当者なし」と実在の担当者は OR で組み合わせられる", () => {
       expect(
         ids(filterBoardTasks(ALL_TASKS, { assignees: [UNASSIGNED_ASSIGNEE, "bob"] }, ASSIGNEES)),
