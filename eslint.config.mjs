@@ -12,9 +12,9 @@ const eslintConfig = [
         "error",
         {
           selector:
-            "MemberExpression[object.name=/^(db|tx|database)$/][property.name=/^(select|selectDistinct|query)$/]",
+            "MemberExpression[object.name=/^(db|tx|database)$/][property.name=/^(select|selectDistinct|query|insert|update|delete)$/]",
           message:
-            "削除済みの絞り込み漏れを防ぐため、lib/db/queries.ts の関数か lib 配下の service を使ってください。",
+            "削除済みの絞り込みや権限の確認が漏れるのを防ぐため、lib/db/queries.ts の関数か lib 配下の service を使ってください。",
         },
       ],
     },
