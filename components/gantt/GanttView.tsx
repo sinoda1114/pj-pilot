@@ -34,6 +34,7 @@ import {
   resizeTaskEndAction,
   undoDateChangesAction,
 } from "../../app/projects/[id]/gantt/actions";
+import { callAction } from "../../lib/actions/call";
 import type { SkipReason } from "../../lib/scheduling/types";
 import {
   fromGanttEndDate,
@@ -45,6 +46,7 @@ import {
   type DbDependencyLike,
   type DbTaskLike,
 } from "../../lib/gantt/transform";
+import classes from "./GanttView.module.css";
 
 export interface GanttViewProps {
   projectId: string;
@@ -142,6 +144,15 @@ const SKIP_REASON_LABEL: Record<SkipReason, string> = {
   summary: "サマリーのため",
 };
 
+/** この画面で使えるキー。SVAR の削除・複製・貼り付けは DB に反映されないため止める。 */
+const ALLOWED_HOTKEYS = new Set(["arrowup", "arrowdown"]);
+
+/** 確定待ちの移動があるタスクの、最後に保存できている期間。 */
+interface PendingMove {
+  count: number;
+  saved: { start: Date; end: Date };
+}
+
 /**
  * `rootId` の子孫の id を返す（`rootId` 自身は含まない）。
  *
@@ -186,6 +197,8 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
   // （Cursor Bugbot指摘）。このPromiseチェーンで直列化し、常に前の確定が完了して
   // から次のドラッグのサーバ処理を始めるようにする。
   const dragQueueRef = useRef<Promise<void>>(Promise.resolve());
+  // 移動を重ねると「直前の値」は未保存の値になるため、巻き戻し先を別に持つ。
+  const pendingMovesRef = useRef(new Map<string, PendingMove>());
   // Shift ドラッグで一時的に連動を切る（決定D-08）。SVAR の update-task
   // イベント自体には修飾キー情報が含まれないため、ウィンドウ全体の
   // keydown/keyup を見て現在の押下状態を追跡する。
@@ -250,12 +263,22 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
     dragQueueRef.current = dragQueueRef.current.then(task).catch(() => {});
   }
 
+  /** サーバで確定した期間を画面に反映し、確定待ちの移動の巻き戻し先も更新する。 */
+  function applySavedDates(api: IApi, id: string, dates: { startDate: string; endDate: string }) {
+    const saved = { start: toGanttStartDate(dates.startDate), end: toGanttEndDate(dates.endDate) };
+    const pending = pendingMovesRef.current.get(id);
+    if (pending) {
+      pendingMovesRef.current.set(id, { ...pending, saved });
+    }
+    api.exec("update-task", { id, task: saved, skipUndo: true });
+  }
+
   // 引数の `changes` はそのトースト（ドラッグ1回ぶん）の変更内容をクロージャで
   // 直接受け取る。以前は共有の `pendingUndoRef`（最新1件のみ保持）を参照していたため、
   // 複数のトーストが並んでいるときに古いトーストの「元に戻す」を押しても常に
   // 最新のドラッグが取り消されてしまっていた（Cursor Bugbot指摘）。
   async function handleUndo(changes: { id: string; startDate: string; endDate: string }[]) {
-    const result = await undoDateChangesAction(projectId, changes);
+    const result = await callAction(() => undoDateChangesAction(projectId, changes));
     if (!result.ok) {
       notifications.show({ color: "red", title: "元に戻せませんでした", message: result.message });
       return;
@@ -264,14 +287,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
     const api = apiRef.current;
     if (api) {
       for (const change of changes) {
-        api.exec("update-task", {
-          id: change.id,
-          task: {
-            start: toGanttStartDate(change.startDate),
-            end: toGanttEndDate(change.endDate),
-          },
-          skipUndo: true,
-        });
+        applySavedDates(api, change.id, change);
       }
     }
     notifications.show({ color: "green", title: "元に戻しました", message: "" });
@@ -281,41 +297,31 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
     taskId: string,
     deltaDays: number,
     isResize: boolean,
-    beforeStart: Date | null | undefined,
-    beforeEnd: Date | null | undefined,
     bypassSync: boolean,
   ) {
     const action = isResize ? resizeTaskEndAction : moveTaskAction;
-    const result = await action(projectId, taskId, deltaDays, bypassSync);
+    const result = await callAction(() => action(projectId, taskId, deltaDays, bypassSync));
 
     const api = apiRef.current;
+    const pending = pendingMovesRef.current.get(taskId);
+    if (pending && pending.count > 1) {
+      pendingMovesRef.current.set(taskId, { ...pending, count: pending.count - 1 });
+    } else {
+      pendingMovesRef.current.delete(taskId);
+    }
 
     if (!result.ok) {
       notifications.show({ color: "red", title: "移動に失敗しました", message: result.message });
-      // サーバ確定に失敗した場合、SVAR側は楽観的に更新済み（intercept で true を
-      // 返している）ため、ドラッグ開始前の値（`api.getTask` から事前に
-      // 取得しておいたもの）に巻き戻す。値が取得できていなければ諦めて
-      // 画面をそのまま残す（次のドラッグかリロードで整合する）。
-      if (api && beforeStart && beforeEnd) {
-        api.exec("update-task", {
-          id: taskId,
-          task: { start: beforeStart, end: beforeEnd },
-          skipUndo: true,
-        });
+      // SVAR 側は楽観的に更新済みのため、最後に保存できている期間へ戻す。
+      if (api && pending) {
+        api.exec("update-task", { id: taskId, task: pending.saved, skipUndo: true });
       }
       return;
     }
 
     if (api) {
       for (const change of result.result.changes) {
-        api.exec("update-task", {
-          id: change.id,
-          task: {
-            start: toGanttStartDate(change.after.startDate),
-            end: toGanttEndDate(change.after.endDate),
-          },
-          skipUndo: true,
-        });
+        applySavedDates(api, change.id, change.after);
       }
       for (const summary of result.result.summaryUpdates) {
         api.exec("update-task", {
@@ -362,7 +368,9 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
   }
 
   async function applyAddLink(predecessorId: string, successorId: string) {
-    const result = await createDependencyAction(projectId, predecessorId, successorId);
+    const result = await callAction(() =>
+      createDependencyAction(projectId, predecessorId, successorId),
+    );
     if (!result.ok) {
       notifications.show({
         color: "red",
@@ -381,7 +389,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
   }
 
   async function applyDeleteLink(dependencyId: string) {
-    const result = await deleteDependencyAction(projectId, dependencyId);
+    const result = await callAction(() => deleteDependencyAction(projectId, dependencyId));
     if (!result.ok) {
       notifications.show({
         color: "red",
@@ -435,7 +443,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
   // SVAR内部には常に十分な幅（グリッド+チャート）を確保させ、収まらない
   // 場合はページではなくこのGantt部分だけが横スクロールするようにする。
   return (
-    <div style={{ overflowX: "auto" }}>
+    <div className={classes.gantt} style={{ overflowX: "auto" }}>
       <div style={{ minWidth: 700 }}>
         <Willow>
           <Gantt
@@ -446,6 +454,8 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
             zoom={zoom}
             init={(api) => {
               apiRef.current = api;
+
+              api.intercept("hotkey", (ev) => ALLOWED_HOTKEYS.has(ev.key));
 
               api.intercept("update-task", (ev) => {
                 const diff = ev.diff;
@@ -506,10 +516,18 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
                 // 返す時点ではまだ変更前のスナップショットのため使わず、`diff`
                 // （実測で確認済みの整数の日数）だけを Δ として使う。
                 const isResize = ev.task.start === undefined && ev.task.end !== undefined;
-                // サーバ確定に失敗した場合の巻き戻し用に、変更前の値を
-                // `api.getTask` から取得しておく（intercept 時点ではまだ内部状態に
-                // 適用されていないため、ここで取得した値が「変更前」になる）。
-                const before = api.getTask(ev.id);
+                // intercept の時点では今回の移動がまだ適用されていないため、
+                // 確定待ちが無ければ `api.getTask` の値が保存済みの期間になる。
+                const taskId = String(ev.id);
+                const pending = pendingMovesRef.current.get(taskId);
+                if (pending) {
+                  pendingMovesRef.current.set(taskId, { ...pending, count: pending.count + 1 });
+                } else if (target?.start && target.end) {
+                  pendingMovesRef.current.set(taskId, {
+                    count: 1,
+                    saved: { start: target.start, end: target.end },
+                  });
+                }
                 // Shiftキーの押下状態は intercept 時点（ドラッグ確定の瞬間）でスナップ
                 // ショットを取る。キュー内で待機して実行が遅れる `applyDragChange` の
                 // 内部で都度 `shiftPressedRef.current` を読むと、キュー待機中にユーザーが
@@ -520,16 +538,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
                 // `enqueue` 定義部のコメント参照）。`applyDragChange` 自体は内部で全
                 // エラーを `notifications` に変換して握りつぶす設計だが、万一の例外で
                 // チェーンが途切れないよう `enqueue` 側で保険の catch をしている。
-                enqueue(() =>
-                  applyDragChange(
-                    String(ev.id),
-                    diff,
-                    isResize,
-                    before?.start,
-                    before?.end,
-                    bypassSync,
-                  ),
-                );
+                enqueue(() => applyDragChange(taskId, diff, isResize, bypassSync));
 
                 return true; // 楽観的にローカル反映を許可し、結果はサーバ確定後に上書きする。
               });

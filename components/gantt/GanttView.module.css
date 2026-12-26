@@ -1,0 +1,4 @@
+/* 進捗はこの画面から保存できないため、SVAR の進捗つまみを隠す。 */
+.gantt :global(.wx-progress-marker) {
+  display: none;
+}
