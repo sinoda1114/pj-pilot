@@ -125,3 +125,53 @@ test("期限超過の基準日が日本時間で表示される", async ({ page 
 
   await expect(page.getByText(`基準日: ${todayInJst}（日本時間）`)).toBeVisible();
 });
+
+test("スマートフォンの幅でも、ステータスごとの件数がカードの中に収まる", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/dashboard");
+
+  const counts = page.getByTestId("status-count");
+  await expect(counts).toHaveCount(4);
+  for (const count of await counts.all()) {
+    await expect(count).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("ステータスの文字と背景のコントラスト比が 4.5 以上ある", async ({ page }) => {
+  await page.goto("/dashboard");
+  await expect(page.getByTestId("status-badge").first()).toBeVisible();
+
+  const ratios = await page.getByTestId("status-badge").evaluateAll((badges) => {
+    type Rgba = [number, number, number, number];
+    const parse = (color: string): Rgba => {
+      const [r = 0, g = 0, b = 0, a = 1] = (color.match(/[\d.]+/g) ?? []).map(Number);
+      return [r, g, b, a];
+    };
+    const luminance = ([r, g, b]: Rgba) => {
+      const [x, y, z] = [r, g, b].map((v) => {
+        const c = v / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      }) as [number, number, number];
+      return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+    };
+    const background = (element: Element): Rgba => {
+      for (let e: Element | null = element; e; e = e.parentElement) {
+        const color = parse(getComputedStyle(e).backgroundColor);
+        if (color[3] === 1) return color;
+      }
+      return [255, 255, 255, 1];
+    };
+    return badges.map((badge) => {
+      const [light, dark] = [
+        luminance(parse(getComputedStyle(badge).color)),
+        luminance(background(badge)),
+      ].sort((a, b) => b - a) as [number, number];
+      return (light + 0.05) / (dark + 0.05);
+    });
+  });
+
+  expect(ratios.length).toBeGreaterThanOrEqual(4);
+  for (const ratio of ratios) {
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  }
+});

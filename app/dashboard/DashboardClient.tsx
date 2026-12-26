@@ -106,17 +106,22 @@ export function DashboardClient({ data, today }: { data: DashboardData; today: s
               集計対象のタスクがありません。
             </Text>
           ) : (
-            <Group align="center" gap="lg" wrap="nowrap">
+            <Group align="center" gap="lg">
               {/* データが空のまま Recharts に渡すと高さ 0 の空要素になり、
                   原因の分かりにくい見た目の不具合になるため上で分岐している。 */}
               <DonutChart data={donutData} withTooltip size={160} thickness={28} />
               <Stack gap={4}>
                 {BOARD_STATUSES.map((status) => (
                   <Group key={status} gap="xs" wrap="nowrap">
-                    <Badge color={STATUS_COLORS[status]} variant="light" w={72}>
+                    <Badge
+                      color={STATUS_COLORS[status]}
+                      variant="dot"
+                      w={88}
+                      data-testid="status-badge"
+                    >
                       {statusLabel(status)}
                     </Badge>
-                    <Text size="sm" fw={600}>
+                    <Text size="sm" fw={600} data-testid="status-count">
                       {statusCounts[status]}
                     </Text>
                   </Group>
@@ -211,7 +216,12 @@ export function DashboardClient({ data, today }: { data: DashboardData; today: s
                     </Table.Td>
                     <Table.Td>{task.title}</Table.Td>
                     <Table.Td>
-                      <Badge size="sm" color={STATUS_COLORS[task.status]} variant="light">
+                      <Badge
+                        size="sm"
+                        color={STATUS_COLORS[task.status]}
+                        variant="dot"
+                        data-testid="status-badge"
+                      >
                         {statusLabel(task.status)}
                       </Badge>
                     </Table.Td>
