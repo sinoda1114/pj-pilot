@@ -551,25 +551,28 @@ const GanttChart = memo(function GanttChart({
                 }
 
                 // どちらの端を動かしたかは `task.start`/`task.end` の有無で判定する。
+                // マイルストーンは SVAR が終了日を持たず、移動でも `end` が無い。
                 // `task.start`/`task.end` の値自体は SVAR が返す時点ではまだ変更前の
                 // スナップショットのため使わず、`diff`（実測で確認済みの整数の日数）だけを
                 // Δ として使う。
                 const action =
-                  ev.task.end === undefined
-                    ? resizeTaskStartAction
-                    : ev.task.start === undefined
-                      ? resizeTaskEndAction
-                      : moveTaskAction;
+                  target?.type === "milestone"
+                    ? moveTaskAction
+                    : ev.task.end === undefined
+                      ? resizeTaskStartAction
+                      : ev.task.start === undefined
+                        ? resizeTaskEndAction
+                        : moveTaskAction;
                 // intercept の時点では今回の移動がまだ適用されていないため、
                 // 確定待ちが無ければ `api.getTask` の値が保存済みの期間になる。
                 const taskId = String(ev.id);
                 const pending = pendingMovesRef.current.get(taskId);
                 if (pending) {
                   pendingMovesRef.current.set(taskId, { ...pending, count: pending.count + 1 });
-                } else if (target?.start && target.end) {
+                } else if (target?.start) {
                   pendingMovesRef.current.set(taskId, {
                     count: 1,
-                    saved: { start: target.start, end: target.end },
+                    saved: { start: target.start, end: target.end ?? target.start },
                   });
                 }
                 // Shiftキーの押下状態は intercept 時点（ドラッグ確定の瞬間）でスナップ

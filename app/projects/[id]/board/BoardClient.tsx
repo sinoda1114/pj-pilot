@@ -34,7 +34,7 @@ import {
   useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
+import { CSS, getEventCoordinates } from "@dnd-kit/utilities";
 import {
   Badge,
   Button,
@@ -267,7 +267,7 @@ export function BoardClient({
     const overId = String(over.id);
     // 列そのものか、別の列のカードより下の余白に落ちた場合は末尾へ、カードの上に
     // 落ちた場合はそのカードの位置へ。余白でも `over` は最も近いカードになるため、
-    // 掴んだカードの中心で見分ける。
+    // ポインターの位置で見分ける（キーボードでは常にカードの位置へ入れる）。
     //
     // **絞り込み中でも必ず `columns`（絞り込み前の全件）から index を取ること。**
     // `visibleColumns`（見た目の並び）から取ると、隠れているカードの分だけ位置が
@@ -278,12 +278,15 @@ export function BoardClient({
     // 表示中のカードは当然その列の全件にも含まれる。したがって
     // `columns[toStatus].indexOf(overId)` は常に見つかり、しかもそれは
     // 「掴んだカードを、そのカードが今いる絶対位置へ置く」という意図どおりの値になる。
-    const dragged = active.rect.current.translated;
+    const { initial, translated } = active.rect.current;
+    const grabbedAt = getEventCoordinates(event.activatorEvent);
+    const pointerY =
+      initial && translated && grabbedAt ? grabbedAt.y - initial.top + translated.top : null;
     const droppedBelowCards =
       fromStatus !== toStatus &&
       visibleColumns[toStatus].at(-1) === overId &&
-      dragged !== null &&
-      dragged.top + dragged.height / 2 > over.rect.bottom;
+      pointerY !== null &&
+      pointerY > over.rect.bottom;
     const toIndex =
       droppedBelowCards || (BOARD_STATUSES as readonly string[]).includes(overId)
         ? columns[toStatus].length

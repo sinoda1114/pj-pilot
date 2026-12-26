@@ -122,6 +122,39 @@ test("左端を引くと開始日だけが変わり、後続は動かない", as
     .toBeLessThanOrEqual(4 * DAY_PX);
 });
 
+for (const { direction, deltaX, expected } of [
+  { direction: "前", deltaX: -DAY_PX, expected: "2026-08-11〜2026-08-11" },
+  { direction: "後ろ", deltaX: DAY_PX, expected: "2026-08-13〜2026-08-13" },
+]) {
+  test(`マイルストーンを${direction}へ動かすと、開始日と終了日が一緒に動く`, async ({ page }) => {
+    const id = await addTask("節目", {
+      type: "milestone",
+      startDate: "2026-08-12",
+      endDate: "2026-08-12",
+    });
+    await openGantt(page);
+
+    await dragBar(page, "節目", deltaX);
+
+    await expect(page.getByText(MOVED_TOAST)).toBeVisible();
+    expect(await savedDates(id)).toBe(expected);
+  });
+}
+
+test("マイルストーンの移動を保存できなかったら、元の位置に戻す", async ({ page }) => {
+  await addTask("節目", { type: "milestone", startDate: "2026-08-12", endDate: "2026-08-12" });
+  await openGantt(page);
+  const before = (await bar(page, "節目").boundingBox())!.x;
+  await page.route("**/gantt", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+
+  await dragBar(page, "節目", DAY_PX);
+
+  await expect(page.getByText("移動に失敗しました")).toBeVisible();
+  await expect.poll(async () => (await bar(page, "節目").boundingBox())!.x).toBeCloseTo(before, 0);
+});
+
 test("縮小すると月表示になり、拡大すると日表示に戻る", async ({ page }) => {
   await addTask("長いタスク", { startDate: "2026-01-10", endDate: "2027-06-30" });
   await openGantt(page);

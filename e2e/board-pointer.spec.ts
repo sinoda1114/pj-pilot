@@ -89,6 +89,20 @@ for (const { name, target, expected } of [
   });
 }
 
+test("カードの上端を掴んでも、ポインターが最後のカードの上ならその位置に入る", async ({ page }) => {
+  await page.goto(`/projects/${projectId}/board`);
+  const source = (await card(page, "動かす").boundingBox())!;
+  const last = (await card(page, "既存2").boundingBox())!;
+
+  await page.mouse.move(source.x + source.width / 2, source.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(last.x + last.width / 2, last.y + last.height - 8, { steps: 15 });
+  await page.waitForTimeout(200);
+  await page.mouse.up();
+
+  await expect.poll(() => columnTitles(page, "in_progress")).toEqual(["既存1", "動かす", "既存2"]);
+});
+
 test("担当者名が __unassigned__ のタスクがあっても、カンバンを開いて絞り込める", async ({
   page,
 }) => {
