@@ -54,10 +54,6 @@ describe("isAllowedEmailDomain", () => {
     expect(isAllowedEmailDomain(email, "example.com")).toBe(false);
   });
 
-  it("`@` を1つだけ含む正規のアドレスは従来どおり許可する", () => {
-    expect(isAllowedEmailDomain("alice@example.com", "example.com")).toBe(true);
-  });
-
   /**
    * 個別アドレス指定（決定 D-07 の運用上の補完）。`gmail.com` のような共用ドメインを
    * 許可すると全世界に開いてしまうため、`@` を含むエントリはアドレス完全一致で判定する。

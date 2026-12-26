@@ -153,7 +153,12 @@ describe("app/projects/[id]/tasks/actions", () => {
         },
         [],
       );
-      expect(result.ok).toBe(true);
+      if (!result.ok || !result.taskId) {
+        throw new Error("unreachable");
+      }
+
+      const [created] = await handle.db.select().from(tasks).where(eq(tasks.id, result.taskId));
+      expect(created).toMatchObject({ type: "task", deletedAt: null, projectId });
     });
 
     it("正常な入力でタスクと担当者（重複排除済み）を作成する", async () => {

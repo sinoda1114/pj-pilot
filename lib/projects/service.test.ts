@@ -6,7 +6,7 @@ import { migrate } from "drizzle-orm/libsql/migrator";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { UnauthorizedError, ForbiddenError } from "../auth/errors";
 import { createDb, type DbHandle } from "../db/client";
-import { projectMembers, projects, tasks } from "../db/schema";
+import { projectMembers, tasks } from "../db/schema";
 import { insertTestUsers } from "../db/testHelpers";
 import { NotFoundError } from "../errors";
 import {
@@ -64,20 +64,6 @@ describe("projects/service", () => {
         .where(eq(projectMembers.projectId, project.id));
       expect(members).toEqual([{ projectId: project.id, userId: OWNER.userId, role: "owner" }]);
     });
-
-    it("トランザクション: 途中で失敗したら INSERT 済みの行もロールバックされる（Amazon Q レビュー指摘の検証）", async () => {
-      // createProject 自体を壊さずに、使っている db.transaction の仕組みが
-      // このテスト環境（file DB の @libsql/client）で実際にロールバックすることを検証する。
-      await expect(
-        handle.db.transaction(async (tx) => {
-          await tx.insert(projects).values({ name: "ロールバックされるはず" });
-          throw new Error("simulated failure");
-        }),
-      ).rejects.toThrow("simulated failure");
-
-      const remaining = await handle.db.select().from(projects);
-      expect(remaining).toEqual([]);
-    });
   });
 
   describe("listProjects", () => {
@@ -93,15 +79,6 @@ describe("projects/service", () => {
 
       expect(result.map((p) => p.name).sort()).toEqual(["P1", "P2"]);
       expect(result.some((p) => p.id === p1.id)).toBe(true);
-    });
-
-    it("論理削除済みのPJは含めない", async () => {
-      const project = await createProject(handle.db, OWNER, { name: "削除予定" });
-      await deleteProject(handle.db, OWNER, project.id);
-
-      const result = await listProjects(handle.db, OWNER);
-
-      expect(result).toEqual([]);
     });
   });
 

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDb, type DbHandle } from "../db/client";
 import { projectMembers, projects, taskAssignees, taskDependencies, tasks } from "../db/schema";
 import { insertTestUsers } from "../db/testHelpers";
@@ -256,21 +256,25 @@ describe("purgeExpiredTrash（M1 #9c / §4.4(a)(b)）", () => {
       .where(eq(tasks.projectId, expiredProject.id));
     expect(remainingTasksInProject).toHaveLength(0);
 
-    const untouchedAfter = await handle.db.select().from(tasks).where(eq(tasks.id, untouchedTask.id));
+    const untouchedAfter = await handle.db
+      .select()
+      .from(tasks)
+      .where(eq(tasks.id, untouchedTask.id));
     expect(untouchedAfter).toHaveLength(1);
 
     await expectNoOrphans();
   });
 
-  it("TOCTOU対策: 削除条件をDELETE文自身に持たせているため、直前に復元されたタスクは物理削除しない", async () => {
-    // 30日超前に削除された状態で作り、その後すぐに復元する（deleted_at を NULL に戻す）。
-    // 「対象をSELECTで確定してからID配列でDELETEする」実装だと、SELECT時点では
-    // 削除済みだったこのタスクが誤って物理削除されてしまう回帰を防ぐためのテスト。
+  it("削除を実行する直前に復元されたタスクは物理削除しない", async () => {
     const restored = await insertTask({
-      title: "直前に復元されたタスク",
+      title: "直前に復元されるタスク",
       deletedAt: daysAgo(31),
     });
-    await handle.db.update(tasks).set({ deletedAt: null }).where(eq(tasks.id, restored.id));
+    const batch = handle.db.batch.bind(handle.db);
+    vi.spyOn(handle.db, "batch").mockImplementationOnce(async (queries) => {
+      await handle.db.update(tasks).set({ deletedAt: null }).where(eq(tasks.id, restored.id));
+      return batch(queries);
+    });
 
     const result = await purgeExpiredTrash(handle.db, NOW);
 

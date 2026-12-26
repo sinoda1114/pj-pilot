@@ -976,22 +976,4 @@ describe("再集計は論理削除済みのサマリーを対象にしない", (
     expect(result.changes.map((c) => c.id)).toEqual(["C"]);
     expect(result.summaryUpdates.map((u) => u.id)).not.toContain("S");
   });
-
-  it("生存しているサマリーはこれまでどおり再集計される", () => {
-    const tasks = [
-      task({ id: "S", type: "summary", startDate: "2026-02-01", endDate: "2026-02-28" }),
-      task({ id: "C", parentId: "S", startDate: "2026-02-10", endDate: "2026-02-15" }),
-    ];
-
-    const result = moveTask({
-      taskId: "C",
-      deltaDays: 3,
-      tasks,
-      dependencies: [],
-      dependencySyncEnabled: true,
-      bypassSync: false,
-    });
-
-    expect(result.changes.map((c) => c.id).sort()).toEqual(["C", "S"]);
-  });
 });

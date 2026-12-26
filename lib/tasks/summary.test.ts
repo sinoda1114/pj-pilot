@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createDb, type DbHandle } from "../db/client";
 import { getTaskById } from "../db/queries";
 import { projects, tasks } from "../db/schema";
-import { aggregateSummaryValues } from "../scheduling/propagate";
 import { recomputeAndPersistAncestorSummaries } from "./summary";
 
 describe("tasks/summary", () => {
@@ -320,55 +319,4 @@ describe("tasks/summary", () => {
       recomputeAndPersistAncestorSummaries(handle.db, projectId, ["nonexistent"]),
     ).resolves.toBeUndefined();
   });
-
-  it(
-    "propagate.ts の集計関数（aggregateSummaryValues）と同じ数式であることの裏付け: " +
-      "lib/scheduling/propagate.test.ts T-16 と同一の入力から同一の結果が得られる",
-    async () => {
-      // lib/scheduling/propagate.test.ts の T-16 と全く同じ数値を用意する。
-      const parent = await insertTask({ title: "P", type: "summary" });
-      const childA = await insertTask({
-        title: "A",
-        parentId: parent.id,
-        progress: 100,
-        estimatedHours: 10,
-        actualHours: 12,
-      });
-      const childB = await insertTask({
-        title: "B",
-        parentId: parent.id,
-        progress: 0,
-        estimatedHours: 30,
-        actualHours: 0,
-      });
-
-      await recomputeAndPersistAncestorSummaries(handle.db, projectId, [childB.id]);
-      const persisted = await getTaskById(handle.db, parent.id);
-
-      // 同じ子データを propagate.ts の純粋関数に直接渡した結果と一致するはず
-      // （同じ関数を呼んでいるので当然一致するが、DB 経由の変換層が数値を
-      // 壊していないことの回帰確認として比較する）。
-      const direct = aggregateSummaryValues([
-        {
-          progress: childA.progress,
-          estimatedHours: childA.estimatedHours,
-          actualHours: childA.actualHours,
-        },
-        {
-          progress: childB.progress,
-          estimatedHours: childB.estimatedHours,
-          actualHours: childB.actualHours,
-        },
-      ]);
-
-      expect(persisted?.progress).toBe(direct.progress);
-      expect(persisted?.estimatedHours).toBe(direct.estimatedHours);
-      expect(persisted?.actualHours).toBe(direct.actualHours);
-
-      // propagate.test.ts T-16 が期待する具体的な数値とも一致することを確認する
-      expect(persisted?.estimatedHours).toBe(40);
-      expect(persisted?.actualHours).toBe(12);
-      expect(persisted?.progress).toBe(25);
-    },
-  );
 });

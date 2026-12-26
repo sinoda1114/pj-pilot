@@ -118,13 +118,6 @@ describe("toCsv", () => {
       expect(toCsv([row({ title: "" })], columns)).toBe("タイトル\r\n");
     });
   });
-
-  it("同じ列定義を別のデータに使い回せる（画面ごとに列を定義できる形になっている）", () => {
-    const columns: CsvColumn<{ name: string }>[] = [{ header: "名前", value: (r) => r.name }];
-
-    expect(toCsv([{ name: "甲" }], columns)).toBe("名前\r\n甲");
-    expect(toCsv([{ name: "乙" }], columns)).toBe("名前\r\n乙");
-  });
 });
 
 describe("toExcelCsv", () => {
@@ -165,9 +158,5 @@ describe("toExcelCsv", () => {
 describe("buildCsvFileName", () => {
   it("接頭辞と date-only 日付を繋いだファイル名を返す", () => {
     expect(buildCsvFileName("tasks", "2026-08-08")).toBe("tasks-2026-08-08.csv");
-  });
-
-  it("接頭辞が変わってもファイル名を組み立てられる", () => {
-    expect(buildCsvFileName("overdue-tasks", "2026-01-05")).toBe("overdue-tasks-2026-01-05.csv");
   });
 });

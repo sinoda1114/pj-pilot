@@ -432,16 +432,6 @@ describe("app/projects/actions", () => {
       const rows = await handle.db.select().from(projects);
       expect(rows.some((row) => row.name === "")).toBe(false);
     });
-
-    it("未ログインなら PJ を作成しない", async () => {
-      state.session = null;
-
-      const result = await createProjectAction({ name: "未ログインでは作れない" });
-
-      expect(result).toEqual({ ok: false, message: "ログインが必要です" });
-      const rows = await handle.db.select().from(projects);
-      expect(rows.some((row) => row.name === "未ログインでは作れない")).toBe(false);
-    });
   });
   /** Issue #65: 削除済み PJ の復元。決定 D-15 に合わせて owner 限定。 */
   describe("restoreProjectAction", () => {

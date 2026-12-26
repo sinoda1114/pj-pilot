@@ -552,7 +552,7 @@ describe("tasks/service", () => {
       expect(updated.projectId).toBe(projectId);
     });
 
-    it("マスアサインメント対策: 型に無い deletedAt が混入しても復活しない（セキュリティレビュー指摘）", async () => {
+    it("マスアサインメント対策: 型に無い deletedAt が混入しても論理削除されない（セキュリティレビュー指摘）", async () => {
       const task = await createTask(handle.db, SESSION, projectId, {
         title: "T",
         startDate: "2026-08-01",

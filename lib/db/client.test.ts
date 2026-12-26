@@ -116,7 +116,7 @@ describe("db schema migration", () => {
     expect(member?.userId).toBe("u1");
   });
 
-  it("親タスクの id 重複や必須カラム欠落は挿入時に拒否される", async () => {
+  it("必須カラム（end_date）の欠落は挿入時に拒否される", async () => {
     const [project] = await handle.db.insert(projects).values({ name: "P" }).returning();
 
     await expect(
@@ -127,16 +127,19 @@ describe("db schema migration", () => {
     ).rejects.toThrow(/NOT NULL constraint failed/);
   });
 
-  it("priority/status/type は CHECK 制約により無効な値を拒否する（enum は TS 型のみで SQL 制約にならないため）", async () => {
-    const [project] = await handle.db.insert(projects).values({ name: "P" }).returning();
+  it.each(["priority", "status", "type"])(
+    "%s は CHECK 制約により無効な値を拒否する（enum は TS 型のみで SQL 制約にならないため）",
+    async (column) => {
+      const [project] = await handle.db.insert(projects).values({ name: "P" }).returning();
 
-    await expect(
-      handle.client.execute({
-        sql: "INSERT INTO tasks (id, project_id, title, start_date, end_date, priority) VALUES (?, ?, ?, ?, ?, ?)",
-        args: ["t1", project!.id, "不正な優先度", "2026-08-03", "2026-08-05", "urgent2"],
-      }),
-    ).rejects.toThrow(/CHECK constraint failed/);
-  });
+      await expect(
+        handle.client.execute({
+          sql: `INSERT INTO tasks (id, project_id, title, start_date, end_date, ${column}) VALUES (?, ?, ?, ?, ?, ?)`,
+          args: ["t1", project!.id, "不正な値", "2026-08-03", "2026-08-05", "no-such-value"],
+        }),
+      ).rejects.toThrow(/CHECK constraint failed/);
+    },
+  );
 
   it("progress は 0-100 の範囲外を CHECK 制約で拒否する", async () => {
     const [project] = await handle.db.insert(projects).values({ name: "P" }).returning();

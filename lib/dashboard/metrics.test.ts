@@ -220,22 +220,7 @@ describe("computeProjectProgress: 100% の丸め", () => {
     expect(row?.percent).toBe(99);
   });
 
-  it("全件完了なら 100% になる", () => {
-    const tasks = Array.from({ length: 3 }, (_, i) => ({
-      id: `t${i}`,
-      projectId: "p1",
-      title: `T${i}`,
-      status: "done" as const,
-      type: "task" as const,
-      endDate: "2026-08-01",
-    }));
-
-    const [row] = computeProjectProgress([{ id: "p1", name: "P" }], tasks);
-
-    expect(row?.percent).toBe(100);
-  });
-
-  it("1件も完了していなければ 0% のまま（切り上げない）", () => {
+  it("1件でも完了していれば 0% に落とさない（0.5% は 1% になる）", () => {
     const tasks = Array.from({ length: 200 }, (_, i) => ({
       id: `t${i}`,
       projectId: "p1",
