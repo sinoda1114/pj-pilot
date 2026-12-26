@@ -7,8 +7,6 @@
 ## 前提
 
 - **Node.js 20.12 以上**（`package.json` の `engines` と同じ。22 系を推奨）。
-  `npm run db:backfill-summary-type` は `.env` の読み込みに `--env-file-if-exists` を使うため、
-  20.9〜20.11 では起動時に落ちます
 - 所要は 30〜40 分程度（Google の同意画面設定を除く）
 - **ローカルの端末**、または**ローカルで動く Claude Code セッション**で実行してください
 - クラウドセッション（claude.ai/code）からは実行できません。理由は末尾の「なぜクラウドからできないか」
@@ -274,43 +272,7 @@ curl -sS -D - -o /dev/null https://<本番ドメイン>/projects | head -5      
 
 ---
 
-## Step 7. バックフィルを流す（Issue #60）
-
-**必ず Step 1〜2 のあと**に実行してください。`TURSO_DATABASE_URL` が指す DB を対象にするので、設定前に流すと手元の開発用 DB を直すだけになります。
-
-```bash
-cd /path/to/pj-pilot
-
-cat > .env <<'EOF'
-TURSO_DATABASE_URL=<本番のURL>
-TURSO_AUTH_TOKEN=<本番のトークン>
-EOF
-
-npm run db:backfill-summary-type              # dry-run（DBは変更されません）
-npm run db:backfill-summary-type -- --apply   # 適用
-npm run db:backfill-summary-type              # 「0件」になることを確認
-
-rm .env
-```
-
-**必ず出力の1行目を見てください。**
-
-```
-対象DB: libsql://pj-pilot-....turso.io     ← 本番を向いている
-対象DB: file:local.db                      ← 手元の開発用 DB。.env が読めていない
-```
-
-`TURSO_DATABASE_URL` が読めていない状態で `--apply` を付けると、スクリプトが止めます
-（本番を直したつもりで手元の DB を書き換える事故を防ぐため）。手元の DB を意図して
-直したいときだけ `--apply --local` を付けてください。
-
-**何をしているか**: 「子タスクを持つ親タスクは日付・進捗・工数を子から自動集計する」という仕様（決定 D-11）があり、その対象は `type='summary'` の行だけです。この印を付ける処理が長らく本番コードに無く、修正済みですが**修正前に作られた行には印が付いていません**。それを一括で揃えます。
-
-新規 DB なら対象 0 件で終わります。それでも「0 件だった」ことを確認する意味はあります。
-
----
-
-## Step 8. ローカル開発環境（任意）
+## Step 7. ローカル開発環境（任意）
 
 ```bash
 cd /path/to/pj-pilot
@@ -332,7 +294,6 @@ npm run dev
 - [ ] 本番 URL の `/sign-in` が 200、`/projects` が未ログインで 307
 - [ ] 実際に Google ログインできる
 - [ ] 許可ドメイン外のアカウントが弾かれる
-- [ ] バックフィルの再実行が「0 件」
 
 ---
 

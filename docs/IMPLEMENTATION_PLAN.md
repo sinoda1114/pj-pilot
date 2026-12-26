@@ -736,11 +736,7 @@ Better Auth のコールバックパスは Auth.js と同じ `/api/auth/callback
 1. **Turso の DB を作る**（§10.4）。本番用と Preview 用を分ける（Q-3）
 2. **Google OAuth クライアントを作る**（§10.5）。Preview 用の固定ドメインも併せて登録（R-4）
 3. **Vercel 連携と環境変数の設定**（§10.3）。`.env.example` のキーがすべて必要です
-4. **既存データのバックフィルを流す**（Issue #60）。`npm run db:backfill-summary-type` で
-   dry-run を確認してから `-- --apply`。**必ず 1〜3 のあと**に実施してください。
-   このスクリプトは `TURSO_DATABASE_URL` が指す DB を対象にするため、Turso が無い状態で
-   流しても手元の開発用 DB を直すだけになります
-5. GitHub Project 板への Issue 追加（§10.2）。標準から意図的に除外されているので手作業です。
+4. GitHub Project 板への Issue 追加（§10.2）。標準から意図的に除外されているので手作業です。
    デプロイのブロッカーではありません
 
 **Secret scanning / Push protection・`type:*` ラベル・Dependabot・ブランチ保護は
