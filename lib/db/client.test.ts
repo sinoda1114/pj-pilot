@@ -218,13 +218,6 @@ describe("db schema migration", () => {
 });
 
 describe("createDb: ローカル/テストの busy timeout（E2Eの SQLITE_BUSY 対策）", () => {
-  /**
-   * Playwright のテストプロセスと Next.js サーバープロセスが同じ `file:local.db` に
-   * 書き込むため、SQLite の busy timeout（既定 0 = 即エラー）のままだと
-   * `SQLITE_BUSY: database is locked` で CI が非決定的に落ちる。
-   * `playwright.config.ts` の `workers: 1` はスペック間の並列を止めるだけで、
-   * プロセス間の競合には効かない。
-   */
   it("ローカルのファイル DB では busy_timeout が設定される", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pj-pilot-busy-test-"));
     const { client } = createDb(`file:${join(dir, "t.db")}`);

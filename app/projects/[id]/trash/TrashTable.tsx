@@ -1,13 +1,5 @@
 "use client";
 
-/**
- * ゴミ箱一覧テーブル（Client Component）。
- *
- * 注意: Next.js 16 + Turbopack のこのリポジトリでは、Mantine のコンパウンドコンポーネント
- * （ドット記法 `Component.Sub`）の静的プロパティが実描画時に `undefined` になり
- * "Element type is invalid" で 500 になる不具合を実機確認済み。そのため `DataTable` を含め
- * ここで使う全コンポーネントはドット記法を使わないフラットな named export のみを使う。
- */
 import { useState, useTransition } from "react";
 import { Button } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
@@ -28,7 +20,6 @@ export interface TrashTaskRow {
   status: Status;
   /** 削除のたびに変わる値。復元後に再び削除された行を、復元済みの行と区別するために使う。 */
   deletedAt: number;
-  /** 表示用に整形済みの文字列（page.tsx 側でフォーマットして渡す）。 */
   deletedAtLabel: string;
 }
 
@@ -98,13 +89,7 @@ export function TrashTable({ projectId, rows }: { projectId: string; rows: Trash
   ];
 
   return (
-    // `TasksPageClient.tsx` と同じ理由（列に `width` を指定していないため、
-    // 狭い画面幅で見出し文字が縦積みになる、M6 #35）で `minWidth` を与える。
-    // `style` ではなく `styles={{ table: {...} }}` を使うのは、`style` が
-    // `ScrollArea` を含む最外殻のルート要素に適用されてしまい、意図した
-    // 「テーブル内だけの横スクロール」ではなくページ全体が横スクロールして
-    // しまうため（Devin Reviewの指摘、実機確認済み。詳細は
-    // `TasksPageClient.tsx` のコメント参照）。
+    // `style` ではなく `styles.table` を使う理由は `TasksPageClient.tsx` のコメントを参照。
     <DataTable<TrashTaskRow>
       withTableBorder
       withColumnBorders

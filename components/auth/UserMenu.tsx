@@ -1,11 +1,5 @@
 "use client";
 
-/**
- * ヘッダーに表示するログイン中ユーザー表示 + ログアウト（`components/dev/DevUserSwitcher.tsx`
- * の置き換え）。表示専用の情報（名前/email）は `AuthSession`（`userId`のみ）を
- * 経由せず `app/layout.tsx` から直接渡される（`lib/auth/session.ts` の
- * `getFullSession()` 参照）。
- */
 import { useState } from "react";
 import {
   Group,

@@ -1,10 +1,5 @@
 "use client";
 
-/**
- * プロジェクト作成モーダル（M2 #13）。
- * ドット記法の compound component（Modal.Header 等）は実描画時に undefined になる
- * 既知バグがあるため使わず、Modal 本体の title/onClose props だけで構成する。
- */
 import { useState } from "react";
 import { Button, Group, Modal, Stack, Textarea, TextInput } from "@mantine/core";
 import { useForm } from "@mantine/form";

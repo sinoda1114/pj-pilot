@@ -63,7 +63,6 @@ describe("board/service", () => {
     return task!;
   }
 
-  /** 指定した列（status）のタスクを board_order 昇順でタイトル配列にして返す。 */
   async function columnTitles(status: string): Promise<string[]> {
     const rows = await handle.db.select().from(tasks).where(eq(tasks.projectId, projectId));
     return rows
@@ -107,7 +106,6 @@ describe("board/service", () => {
       expect(await columnTitles("todo")).toEqual(["B", "C"]);
       expect(await columnTitles("in_progress")).toEqual(["X", "A"]);
 
-      // 移動元の列が 0..n-1 に詰め直されていること（欠番を残さない）
       const todoRows = await handle.db.select().from(tasks).where(eq(tasks.status, "todo"));
       expect(todoRows.map((row) => row.boardOrder).sort()).toEqual([0, 1]);
     });
@@ -168,20 +166,14 @@ describe("board/service", () => {
     });
 
     /**
-     * Issue #55: `board_order` が 0..n-1 に正規化されていない状態でも並び替えが壊れないこと。
-     *
-     * 画面の「新規タスク作成」（`createTaskAction`）は `boardOrder` を渡さないため、
-     * 実データのタスクは全て `board_order = 0` で作られる。削除・復元・Drawer からの
-     * ステータス変更でも重複や欠番ができる。`persistColumnOrder` が
-     * 「DB は既に正規化済み」を前提にしていると、こうした状態でリインデックスが
-     * 中途半端に終わり、ドラッグしたカードが意図しない位置（列の末尾など）へ飛ぶ。
+     * Issue #55: 削除や復元、Drawer からのステータス変更で、`board_order` には重複や欠番ができる。
+     * その状態でも、掴んだカードが列の末尾などへ飛ばないこと。
      */
     it("board_order が全て 0 でも、並び替えた順序どおりに保存される", async () => {
       const a = await insertTask({ title: "A", boardOrder: 0 });
       const b = await insertTask({ title: "B", boardOrder: 0 });
       const c = await insertTask({ title: "C", boardOrder: 0 });
 
-      // 画面に出ている順（board_order 昇順, id 昇順）を取得してから、先頭を2番目へ動かす
       const shown = (await listBoardTasks(handle.db, SESSION, projectId))
         .filter((t) => t.status === "todo")
         .map((t) => t.id);
@@ -194,7 +186,6 @@ describe("board/service", () => {
         .filter((t) => t.status === "todo")
         .map((t) => t.id);
       expect(after).toEqual(expected);
-      // 保存後は 0..n-1 に正規化されていること（次の操作の前提を壊さない）
       const rows = await handle.db.select().from(tasks).where(eq(tasks.projectId, projectId));
       const orders = [a.id, b.id, c.id]
         .map((id) => rows.find((r) => r.id === id)?.boardOrder)
@@ -238,10 +229,8 @@ describe("board/service", () => {
     });
 
     it("論理削除済みプロジェクトのタスクは動かせない（NotFoundError）", async () => {
-      // PJ の削除は owner 限定だが（決定 D-15）、`deleteProject` は
-      // `projects.deleted_at` を立てるだけで配下タスクには触れない。PJ の生存を
-      // 見ないと、owner が消して画面から見えなくなった PJ のカードを誰でも
-      // 動かし続けられる。他の Server Action と条件を揃える。
+      // `deleteProject` は配下タスクに触れないため、PJ の生存も確かめないと、
+      // 削除済み PJ のカードを誰でも動かし続けられる。
       const a = await insertTask({ title: "A" });
       await handle.db
         .update(projects)

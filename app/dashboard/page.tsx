@@ -1,9 +1,3 @@
-/**
- * ダッシュボード画面（Phase 2 M9 #48）。全プロジェクト横断。
- *
- * Server Component は認可と集計だけを行い、描画は `DashboardClient` に委譲する。
- * チャート（`@mantine/charts` → Recharts）はブラウザの実寸を測るためクライアント専用。
- */
 import { Stack, Title } from "@mantine/core";
 import { getSession } from "../../lib/auth/session";
 import { getDashboardData } from "../../lib/dashboard/service";

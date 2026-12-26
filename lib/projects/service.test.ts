@@ -181,10 +181,7 @@ describe("projects/service", () => {
 
     it("マスアサインメント対策: 型に無いキー（deletedAt/createdAt）が混入しても無視する（セキュリティレビュー指摘）", async () => {
       const project = await createProject(handle.db, OWNER, { name: "元の名前" });
-      // UpdateProjectInput はコンパイル時の型でしかなく、将来 Server Action が
-      // ランタイム検証を省略して生の入力をそのまま渡した場合を想定した攻撃シナリオ:
-      // owner でないメンバーが deletedAt を smuggle して、owner 限定のはずの
-      // 削除操作を updateProject 経由でバイパスしようとするケース。
+      // 型に無い `deletedAt` を紛れ込ませ、owner 限定の削除を回避しようとする入力。
       const maliciousInput = {
         name: "更新後の名前",
         deletedAt: new Date(),
@@ -223,9 +220,6 @@ describe("projects/service", () => {
       );
     });
   });
-  /**
-   * Issue #65: 論理削除した PJ を戻す手段が無く、30日後に配下タスクごと物理削除されていた。
-   */
   describe("listDeletedProjects / restoreProject", () => {
     it("削除済みの PJ だけを一覧に返し、生存中の PJ は返さない", async () => {
       const alive = await createProject(handle.db, OWNER, { name: "生存中" });
@@ -269,7 +263,6 @@ describe("projects/service", () => {
         ForbiddenError,
       );
 
-      // 拒否されたら DB は変わっていないこと（トランザクションが巻き戻ること）。
       expect((await listDeletedProjects(handle.db, OWNER)).map((p) => p.id)).toEqual([project.id]);
     });
 

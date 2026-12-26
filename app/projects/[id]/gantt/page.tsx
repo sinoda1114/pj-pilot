@@ -1,8 +1,3 @@
-/**
- * プロジェクトの Gantt 画面（M3 #20 / M4 ドラッグ連動）。Server Component として
- * データ取得のみ行い、実際の描画・ドラッグ操作は `GanttLoader`（"use client" +
- * `next/dynamic(..., { ssr: false })`）以下に委ねる（§2.4）。
- */
 import { notFound } from "next/navigation";
 import { requireLogin } from "../../../../lib/auth/authz";
 import { getSession } from "../../../../lib/auth/session";

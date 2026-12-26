@@ -1,18 +1,3 @@
-/**
- * プロジェクト一覧画面の Server Actions のテスト（M2 #13 / M5 #29）。
- *
- * 既存の `app/projects/[id]/tasks/actions.test.ts` と同じ「db シングルトン +
- * getSession() を vi.mock で差し替える」パターンを使う。作成/削除の正常系は
- * e2e（`e2e/project-crud.spec.ts`）でもカバーしているが、Server Action は
- * 直接呼び出し可能な公開エンドポイントであり、e2e のフォーム経由では通らない
- *
- *   - 入力の正規化（trim）と長さ上限の拒否
- *   - 型注釈だけでは守れないランタイム型検証（`dependencySyncEnabled`）
- *   - 認可の拒否（未ログイン / owner でないユーザーによる削除）
- *   - ドメインエラーの `{ ok:false, message }` 変換と、未知のエラーの再 throw
- *
- * といった分岐をここで単体テストする。
- */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -82,7 +67,6 @@ describe("app/projects/actions", () => {
     state.session = null;
   });
 
-  /** テスト対象の Server Action を通さず、直接 DB に PJ を1件用意する。 */
   async function insertProject(values: Partial<typeof projects.$inferInsert> = {}) {
     const [project] = await handle.db
       .insert(projects)
@@ -210,7 +194,6 @@ describe("app/projects/actions", () => {
 
       await expect(createProjectAction({ name: "FK違反で失敗するPJ" })).rejects.toThrow();
 
-      // createProject はトランザクションなので、projects への INSERT も巻き戻る。
       const rows = await handle.db
         .select()
         .from(projects)
@@ -386,14 +369,6 @@ describe("app/projects/actions", () => {
       expect((await findProject(project.id))?.deletedAt).toBeNull();
     });
   });
-  /**
-   * 公開前セキュリティ監査の指摘（未認証で 500）に対する回帰テスト。
-   *
-   * 以前はこのファイルだけ `input` を型注釈のまま信頼し、`input.name.trim()` を
-   * `getSession()` **より前**・`try` の外で呼んでいた。そのため未ログインの相手でも
-   * 型を詐称した JSON を1回 POST するだけで未捕捉の `TypeError` を起こせ、
-   * `{ok:false}` にならず 500 になっていた。
-   */
   describe("ランタイム入力検証（Server Action は公開エンドポイント）", () => {
     it.each([
       ["null", null],
@@ -433,7 +408,6 @@ describe("app/projects/actions", () => {
       expect(rows.some((row) => row.name === "")).toBe(false);
     });
   });
-  /** Issue #65: 削除済み PJ の復元。決定 D-15 に合わせて owner 限定。 */
   describe("restoreProjectAction", () => {
     it("owner なら復元でき、一覧に戻る", async () => {
       state.session = SESSION;

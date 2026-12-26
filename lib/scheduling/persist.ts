@@ -1,9 +1,3 @@
-/**
- * `propagate.ts`（`moveTask`/`resizeTaskEnd`）が返す `PropagateResult` を
- * DBへ書き込む。伝播ロジック自体はDB非依存の純粋関数のため、書き込みは
- * この層に分離する。
- */
-
 import { and, isNull, sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/queries";
 import { tasks } from "../db/schema";
@@ -23,13 +17,8 @@ function jsonRows<T extends { id: string }>(rows: T[]) {
 }
 
 /**
- * 書き込みは常に「生存しているタスク」に限る。
- *
- * 呼び出し元（`runPropagation` の `target.deletedAt` チェック、`propagateToSuccessors`
- * の deleted スキップ、`undoDateChangesAction` の削除済み除外）が既に塞いでいるが、
- * §4.4(c) の多層防御としてはここが最後の1枚。実際、祖先サマリーの再集計に
- * 生存チェックが無かったときは、この UPDATE を通ってゴミ箱の中の行の日付が
- * 書き換わっていた（監査で実測）。
+ * 呼び出し元も削除済みを除いているが、最後の1枚として生存しているタスクに限る（§4.4(c)）。
+ * ここを外すと、呼び出し元の漏れでゴミ箱の中の行が書き換わる。
  */
 export async function persistPropagateResult(db: Db, result: PropagateResult): Promise<void> {
   await db.transaction(async (tx) => {

@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { moveAcrossColumns, reorderWithinColumn } from "./order";
 
-/**
- * カンバンの並び替えの純粋関数（Phase 2 §5.3 / M8 #39）。
- *
- * 「配列 → 配列」だけを扱い、DB も React も触らない。境界条件はすべてここで潰し、
- * lib/board/service.ts 側は「取得 → この関数を適用 → 永続化」の薄い層にする。
- *
- * 要素は「id の配列」で表す。呼び出し側は board_order 昇順で並べた id 配列を渡し、
- * 戻り値の配列の添字がそのまま新しい board_order（0 始まり）になる。
- */
-
 describe("board/order", () => {
   describe("reorderWithinColumn", () => {
     it("後ろへ移動できる", () => {

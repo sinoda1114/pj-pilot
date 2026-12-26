@@ -1,13 +1,8 @@
 /**
- * ゴミ箱の物理削除エンドポイント（M1 #9c）。Vercel Cron（`vercel.json`）から日次で叩かれる。
+ * ゴミ箱の物理削除エンドポイント。Vercel Cron（`vercel.json`）が日次で呼ぶ。
  *
- * 削除ロジック本体は `lib/tasks/purge.ts` に切り出してある。このファイルは
- * 認証（`CRON_SECRET`）の検証と HTTP レスポンスへの変換だけを担う。
- *
- * `CRON_SECRET` が環境変数に設定されていない場合は 500 を返して拒否する。
- * 「未設定なら検証をスキップして通す」実装にすると、環境変数の設定漏れという
- * 単純なミスだけで誰でもこのエンドポイントを叩けてしまう（＝物理削除を任意に
- * トリガーできてしまう）ため、fail-closed（安全側に倒す）にする。
+ * `CRON_SECRET` が未設定なら 500 で拒否する。検証を省いて通すと、設定漏れだけで
+ * 誰でも物理削除を起こせてしまう。
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -48,13 +43,7 @@ function checkAuthorization(request: Request): AuthResult {
   return { ok: true };
 }
 
-/**
- * `GET`/`POST` から共通で呼ぶ本体。`database` を引数として受け取れるようにしているのは、
- * `lib/db/index.ts` の DB シングルトンが環境変数から接続先を決めるため差し替えにくく、
- * テストから一時ファイル DB を注入できるようにするため
- * （`lib/tasks/purge.test.ts` の結合テストとは別に、この Route Handler 自体の
- * 認証・HTTP変換をテストする `route.test.ts` から利用する）。
- */
+/** `lib/db` の接続先は環境変数で決まるため、テストから DB を渡せるように引数で受け取る。 */
 export async function handlePurgeTrashRequest(
   request: Request,
   database: LibSQLDatabase<typeof schema>,

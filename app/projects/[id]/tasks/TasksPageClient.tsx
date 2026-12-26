@@ -1,15 +1,5 @@
 "use client";
 
-/**
- * タスク一覧画面のクライアント側（M2 #14〜#17）。
- *
- * URL は変えず、Drawer の開閉・選択中タスクはこのコンポーネントのローカル state で
- * 管理する（intercepting routes 等は使わない簡易な方式でよいという指示に従う）。
- * フィルター・ソートも同様にローカル state で完結させ、`tasks`/`assigneesByTaskId` は
- * サーバーコンポーネント（`page.tsx`）から渡された最新データをそのまま使う。
- * 保存・削除の成功後は `router.refresh()` でサーバーコンポーネントを再実行し、
- * 最新の一覧を取り直す。
- */
 import { Badge, Button, Group, Progress, Select, Stack, Text } from "@mantine/core";
 import { DataTable, type DataTableColumn, type DataTableSortStatus } from "mantine-datatable";
 import type { InferSelectModel } from "drizzle-orm";
@@ -43,29 +33,15 @@ const PRIORITY_COLORS: Record<Priority, string> = {
   urgent: "red",
 };
 
-/**
- * CSV のファイル名に入れる日付を求めるタイムゾーン。
- * Vercel のサーバーは UTC で動くが、ここはクライアント（利用者の端末時刻）で
- * 実行される。どちらであっても日本時間の日付になるよう明示する（決定 P2-08 と同じ理由）。
- */
+/** 端末のタイムゾーンによらず、日本時間の日付にする（決定 P2-08）。 */
 const CSV_TIME_ZONE = "Asia/Tokyo";
 
 /** 担当者が複数いる場合の区切り。カンマだと CSV の区切りと紛らわしいのでスラッシュにする。 */
 const ASSIGNEE_SEPARATOR = " / ";
 
 /**
- * CSV の列定義。
- *
- * **並び順は下の DataTable の列と一致させること。** 画面で見えている表をそのまま
- * ファイルに落とすのが本機能の趣旨で、順序が違うと突き合わせのときに読み替えが要る
- * （Cursor Bugbot の指摘。担当者が末尾に来ていて画面と食い違っていた）。
- * 列を足す・順を変えるときは、DataTable 側と両方を直すこと。E2E がヘッダー行を
- * 文字列比較しているので、片方だけ直すと検知される。
- *
- * ステータス・優先度は DB の英字 enum ではなく `lib/labels.ts` の日本語ラベルで
- * 出力する（決定 D-17〜D-19: 画面に DB 値を出さない方針を CSV にも通す）。
- *
- * 進捗は `50%` ではなく `50` を出す。Excel や後段の集計で数値として扱えるようにするため。
+ * 並び順は下の DataTable の列と一致させること（e2e/csv-export.spec.ts がヘッダー行を比べる）。
+ * 進捗は表計算で数値として扱えるよう、`%` を付けない。
  */
 function buildTaskCsvColumns(assigneesByTaskId: Record<string, string[]>): CsvColumn<Task>[] {
   return [
@@ -245,7 +221,6 @@ export function TasksPageClient({ projectId, tasks, assigneesByTaskId }: TasksPa
           />
         </Group>
         <Group>
-          {/* 表示中の行が 0 件のときはヘッダーだけの CSV になり意味がないため押させない。 */}
           <Button
             variant="default"
             onClick={handleDownloadCsv}
@@ -259,18 +234,9 @@ export function TasksPageClient({ projectId, tasks, assigneesByTaskId }: TasksPa
       </Group>
 
       {/*
-        列数が多く（タイトル/ステータス/優先度/担当者/開始日/終了日/進捗の7列）、
-        `width` を指定していないため、狭い画面幅では各列が個別に縮んで見出しの
-        文字が1文字ずつ縦積みになり読めなくなる（実機のスクリーンショットで確認済み、
-        M6 #35）。`mantine-datatable` の `style` は内部の `<table>` ではなく
-        最外殻のルート要素（`ScrollArea` を含む）に適用されるため、そこに
-        `minWidth` を与えるとルート自体が幅を持ってしまい、内部の
-        `ScrollArea` ではなくページ全体が横スクロールしてしまう
-        （Devin Reviewの指摘どおり、実機で `document.body.scrollWidth` が
-        375→716 になることを確認済み）。`styles={{ table: {...} }}` で
-        `<table>` 要素自体に `minWidth` を与えることで、`ScrollArea` の
-        ビューポート幅（=ルート要素の幅、親に収まる）はそのままに、内部の
-        テーブルだけが横に広がり、`ScrollArea` が正しく横スクロールを担う。
+        列に `width` を指定していないため、狭い画面では見出しが1文字ずつ縦積みになる。
+        `minWidth` は `style` ではなく `styles.table` で `<table>` に付ける。`style` は最外殻の
+        ルート要素に効くので、`ScrollArea` の中だけでなくページ全体が横スクロールしてしまう。
       */}
       <DataTable<Task>
         withTableBorder

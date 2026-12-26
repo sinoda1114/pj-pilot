@@ -1,17 +1,9 @@
 /**
- * 開発用シードスクリプト（M1 #12）。ダミーの PJ / タスク / 依存を作成する。
+ * 開発用シードスクリプト。`npm run db:migrate` の後に `npm run db:seed` で実行する。
  *
- * `project_members.userId` は `user.id` への外部キー制約を持つ（Better Auth導入に
- * 伴うフォローアップ課題）ため、固定文字列ではなく実際の `user` 行を作成して
- * その `id` を使う（`task_assignees.userId` にはFKは無いが、実データとしての
- * 一貫性のため同じユーザーを使い回す）。実際のGoogle OAuthは経由せず、
- * `better-auth/plugins` の `testUtils`（`e2e/helpers/auth.ts` と同じ手法）で
- * ユーザー行だけを作成する（ログインセッションは不要なため`test.login`は呼ばない）。
- * このテスト専用の `betterAuth` インスタンスは本番用 `lib/auth.ts` とは別に定義し、
- * ドメイン制限フックやGoogle OAuth設定（`GOOGLE_CLIENT_ID`等）を要求しない。
- *
- * 実行前に `npm run db:migrate` でマイグレーションを当てておくこと。
- * 実行: npm run db:seed
+ * `project_members.userId` は `user.id` への外部キー制約を持つため、`better-auth/plugins` の
+ * `testUtils` で実際の `user` 行を作る。`lib/auth.ts` とは別のインスタンスにして、
+ * Google OAuth の設定を要求しないようにしている。
  */
 import { eq } from "drizzle-orm";
 import { betterAuth } from "better-auth";
@@ -25,9 +17,7 @@ async function createSeedUser(
   db: ReturnType<typeof createDb>["db"],
   overrides: { email: string; name: string },
 ): Promise<string> {
-  // email はUNIQUE制約付き。DBをリセットせず`npm run db:seed`を再実行した場合に
-  // 毎回失敗しないよう、既存ユーザーがあれば再利用する
-  // （e2e/helpers/auth.tsのcreateTestUserと同じ方針。Cursor Bugbot指摘）。
+  // 再実行しても email の UNIQUE 制約に当たらないよう、既存のユーザーがあれば使う。
   const existing = await db.query.user.findFirst({
     where: eq(authSchema.user.email, overrides.email),
   });
@@ -71,7 +61,6 @@ async function main() {
   try {
     await seed(db);
   } finally {
-    // 途中で例外が起きてもハンドルを開いたままにしない。
     client.close();
   }
 }

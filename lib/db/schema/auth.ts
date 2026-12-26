@@ -1,8 +1,4 @@
-/**
- * Better Auth（決定D-04）用スキーマ。`npx auth@1.6.26 generate` で自動生成した
- * ものをそのまま配置している（手書きしない方針、`lib/db/schema/app.ts` 参照）。
- * `user`/`session`/`account`/`verification` の4テーブル。
- */
+/** Better Auth（決定D-04）用スキーマ。`npx auth generate` で自動生成したもので、手書きしない。 */
 import { relations, sql } from "drizzle-orm";
 import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 

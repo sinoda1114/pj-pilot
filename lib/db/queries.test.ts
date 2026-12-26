@@ -230,13 +230,6 @@ describe("listAllTasksByProject（M4 依存伝播用）", () => {
   });
 });
 
-/**
- * Gantt の表示に渡す依存は、両端タスクの生存で絞る（公開前セキュリティ監査 / リスク R-9）。
- *
- * タスクだけ `listActiveTasksByProject` で絞って依存を全件渡していたため、削除済み
- * タスクを指すリンクがそのまま Client Component へ流れ、ゴミ箱の中のタスク ID が
- * 画面ソースに露出していた（実測で確認）。
- */
 describe("listActiveDependenciesByProject", () => {
   let dir: string;
   let handle: DbHandle;

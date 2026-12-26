@@ -1,18 +1,5 @@
 "use server";
 
-/**
- * カンバンボード（Phase 2 M8 #41）用の Server Actions。
- *
- * `app/projects/[id]/tasks/actions.ts` と同じ3層構成に揃える。
- *   1. `getSession()` でセッションを取得し、service 層へ橋渡しする。
- *   2. クライアントから届く値は Server Action の境界を越える時点で型情報が失われる
- *      （ネットワーク越しに任意の JSON を送りつけられ得る）ため、service 層に渡す前に
- *      ランタイムで検証する。
- *   3. ドメインエラーを `ActionResult` に変換し、予期しないエラーは再 throw する。
- *
- * ビジネスロジックはここに書かない（`lib/board/service.ts` にある）。
- */
-
 import { revalidatePath } from "next/cache";
 import { ActionInputError, assertValidId } from "../../../../lib/actions/input";
 import { requireLogin } from "../../../../lib/auth/authz";
@@ -38,16 +25,10 @@ function toFailure(error: unknown): ActionResult {
   if (isDomainError(error)) {
     return { ok: false, message: error.message };
   }
-  // 予期しないエラーは仕様どおり再 throw する。
   throw error;
 }
 
-/**
- * カンバン上でタスクを別の列・別の位置へ移動する。
- *
- * `taskId` が `projectId` に属するかの検証は service 層で行う（他プロジェクトの
- * タスクIDを送り込まれても動かせないようにするため）。ここでは形の検証だけを行う。
- */
+/** `taskId` が `projectId` に属するかは service 層で検証する。ここでは形だけを確かめる。 */
 export async function moveTaskOnBoardAction(
   rawProjectId: unknown,
   rawTaskId: unknown,
@@ -58,8 +39,6 @@ export async function moveTaskOnBoardAction(
 
   try {
     requireLogin(session);
-    // `projectId` も検証する。以前はここだけ型注釈のまま素通ししており、
-    // オブジェクトを渡すと libSQL 層まで到達して未捕捉例外（500）になった（監査で実測）。
     const projectId = assertValidId(rawProjectId, "projectId");
     const taskId = assertValidId(rawTaskId, "taskId");
     if (!isBoardStatus(toStatus)) {
@@ -72,7 +51,6 @@ export async function moveTaskOnBoardAction(
     await moveTaskOnBoard(db, session, projectId, taskId, toStatus, toIndex);
 
     revalidatePath(`/projects/${projectId}/board`);
-    // ステータス変更はタスク一覧にも波及するため、そちらも再検証する。
     revalidatePath(`/projects/${projectId}/tasks`);
     return { ok: true };
   } catch (error) {

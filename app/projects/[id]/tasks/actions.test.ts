@@ -1,12 +1,3 @@
-/**
- * タスク一覧画面の Server Actions のテスト（M2 #14〜#17）。
- *
- * `actions.ts` は `db` シングルトン（`lib/db/index.ts`）と `getSession()`
- * （`lib/auth/session.ts`。内部で `next/headers` の `cookies()` を呼ぶ）に
- * 直接依存しているため、`vi.mock` で差し替えてテスト用の一時 DB とセッションを注入する。
- * 他の `*.test.ts`（例: `lib/tasks/service.test.ts`）と同じ「一時ファイル DB + migrate」の
- * パターンをそのまま使う。
- */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -440,11 +431,8 @@ describe("app/projects/[id]/tasks/actions", () => {
   });
 
   /**
-   * URL 由来の `projectId` とクライアント由来の `taskId` の突き合わせ。
-   *
-   * Server Action はクライアントから任意の引数で直接呼べるため、ここを省くと
-   * ①他プロジェクトのタスクを操作できる、②owner が論理削除した PJ（配下タスクは
-   * 消えない）のタスクを誰でも操作し続けられる、の2つが起きる。いずれも実測で確認した。
+   * Server Action は任意の引数で直接呼べる。突き合わせを省くと、他プロジェクトのタスクや、
+   * 削除済みプロジェクトに残るタスク（PJ の削除では消えない）を誰でも操作できてしまう。
    */
   describe("プロジェクト境界の検証", () => {
     it("別プロジェクトのタスクは更新・削除・担当者変更のいずれもできない", async () => {
@@ -461,7 +449,6 @@ describe("app/projects/[id]/tasks/actions", () => {
       if (!created.ok || !created.taskId) throw new Error("unreachable");
       const victimId = created.taskId;
 
-      // 攻撃者は自分が開いている projectId を名乗り、別 PJ の taskId を渡す
       const updated = await updateTaskAction(
         projectId,
         victimId,
@@ -476,7 +463,6 @@ describe("app/projects/[id]/tasks/actions", () => {
       const deleted = await deleteTaskAction(projectId, victimId);
       expect(deleted.ok).toBe(false);
 
-      // 被害側は何も変わっていないこと
       const [row] = await handle.db.select().from(tasks).where(eq(tasks.id, victimId));
       expect(row?.title).toBe("VICTIM");
       expect(row?.deletedAt).toBeNull();

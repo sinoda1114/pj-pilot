@@ -5,14 +5,6 @@ import { createProject } from "../lib/projects/service";
 import { createTask } from "../lib/tasks/service";
 import { addSessionCookies, createTestUser } from "./helpers/auth";
 
-/**
- * Gantt 画面の E2E（M3 #20 / M4 ドラッグ連動）。既存タスクの階層・日付・依存線の
- * 表示に加え、ドラッグでの移動→依存連動→Undo、依存の新規作成を検証する。
- *
- * テストデータの作成は実際のログインフローを経由せず service 層を直接呼び出すが、
- * 呼び出しに使う`userId`は`testUtils`で作成した実Better Authユーザーのものを使う
- * （各ページの`requireLogin`が実セッションを要求するため）。
- */
 let session: Awaited<ReturnType<typeof createTestUser>>;
 
 let projectId: string;
@@ -75,7 +67,6 @@ test.beforeAll(async () => {
     });
     emptyProjectId = empty.id;
 
-    // ドラッグ連動用: A→Bの依存を持つ2タスク。
     const dragProject = await createProject(db, authSession, {
       name: `E2E Ganttドラッグ連動確認 ${Date.now()}`,
     });
@@ -119,7 +110,6 @@ test.beforeAll(async () => {
     });
     await createDependency(db, authSession, dragProjectId, dragA.id, dragB.id);
 
-    // 依存新規作成用: 依存の無い2タスク。
     const linkProject = await createProject(db, authSession, {
       name: `E2E Gantt依存作成確認 ${Date.now()}`,
     });
@@ -168,7 +158,6 @@ test("ピン留めされたタスクはタスク名の先頭に📌が表示さ�
 
   const grid = page.locator(".wx-grid");
   await expect(grid.getByText("📌 E2Eピン留めタスク")).toBeVisible();
-  // ピン留めされていない通常タスクには付かないこと。
   await expect(grid.getByText("📌 E2E親タスク")).toHaveCount(0);
 });
 
@@ -202,14 +191,12 @@ test("バーをドラッグすると依存する後続タスクも連動し、�
 
   await expect(page.getByText(/件のタスクを移動しました/)).toBeVisible();
 
-  // 依存元・依存先ともギャップ（1日）を維持したまま2日分シフトしていること。
   await expect(grid.getByText("2026-08-12")).toBeVisible();
   await expect(grid.getByText("2026-08-15")).toBeVisible();
 
   await page.getByRole("button", { name: "元に戻す" }).click();
   await expect(page.getByText("元に戻しました")).toBeVisible();
 
-  // 元の日付に戻っていること。
   await expect(grid.getByText("2026-08-10")).toBeVisible();
   await expect(grid.getByText("2026-08-13")).toBeVisible();
 });
@@ -250,14 +237,6 @@ test("依存の無いタスク同士をクリックで依存を新規作成で�
   await expect(page.locator("svg.wx-links .wx-line")).toHaveCount(1);
 });
 
-/**
- * サマリーのバーはドラッグさせない（Issue #50）。
- *
- * SVAR はサマリー行のバー（`.wx-bar.wx-summary`）も通常どおりドラッグできてしまう。
- * 動かすと子が取り残されて日付が乖離し、あとで子を1日でも動かした瞬間に再集計が
- * 走って利用者が触っていない行が勝手に元へ戻る（実機で再現を確認した）。
- * サマリーの期間は子から導出するのが正（決定 D-11）なので、直接の操作を禁じる。
- */
 test("サマリーのバーはドラッグしても動かず、理由が通知される（Issue #50）", async ({ page }) => {
   await page.goto(`/projects/${summaryProjectId}/gantt`);
   await page.locator(".wx-gantt").waitFor();
@@ -309,7 +288,6 @@ test("通常タスクを動かすと、サマリーは子から再計算され�
   await page.locator(".wx-gantt").waitFor();
 
   const grid = page.locator(".wx-grid");
-  // 子A（08-10〜08-14）を1日ぶん右へ動かす
   const taskBar = page.locator(".wx-bar.wx-task").first();
   const box = await taskBar.boundingBox();
   if (!box) throw new Error("タスクバーの座標が取得できません");
@@ -376,7 +354,6 @@ test("子を動かした直後にサマリーを掴んでも、子は動かし�
 
   await expect(page.getByText(/件のタスクを移動しました/)).toBeVisible({ timeout: 10_000 });
 
-  // 子ドラッグ確定後の位置を記録し、続けてサマリーを掴む。
   const movedBox = (await childBar.boundingBox())!;
   const summaryBar = page.locator(".wx-bar.wx-summary").first();
   const summaryBox = (await summaryBar.boundingBox())!;
@@ -403,6 +380,5 @@ test("子を動かした直後にサマリーを掴んでも、子は動かし�
   const after = (await grid.innerText()).split("\n").map((line) => line.trim());
   const childStart = after[after.indexOf("SD子A") + 1];
   expect(childStart).not.toBe(startedAt);
-  // サマリーは子から導出されるので、子の開始日と一致したまま。
   expect(after[after.indexOf("SD親サマリー") + 1]).toBe(childStart);
 });

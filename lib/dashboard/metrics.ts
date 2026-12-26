@@ -10,10 +10,6 @@
 
 import { BOARD_STATUSES, type BoardStatus } from "../board/service";
 
-/**
- * 集計に必要な最小限の形。`tasks` テーブルの行をそのまま渡せるが、
- * テストからは必要なフィールドだけを組み立てて渡せるように絞ってある。
- */
 export interface DashboardTask {
   id: string;
   projectId: string;
@@ -32,9 +28,7 @@ export interface DashboardProject {
 export interface ProjectProgress {
   projectId: string;
   name: string;
-  /** 対象タスクの総数。 */
   total: number;
-  /** そのうち完了しているもの。 */
   done: number;
   /**
    * 完了率（0〜100 の整数）。**タスクが 0 件のときは `null`**。
@@ -56,7 +50,6 @@ function isCountable(task: DashboardTask): boolean {
   return task.type === "task";
 }
 
-/** ステータスごとの件数。該当0件のステータスも必ず 0 として含める。 */
 export function countByStatus(tasks: readonly DashboardTask[]): Record<BoardStatus, number> {
   const counts = Object.fromEntries(BOARD_STATUSES.map((status) => [status, 0])) as Record<
     BoardStatus,
@@ -84,11 +77,7 @@ export function countByStatus(tasks: readonly DashboardTask[]): Record<BoardStat
 export function findOverdueTasks(tasks: readonly DashboardTask[], today: string): DashboardTask[] {
   return tasks
     .filter((task) => isCountable(task) && task.status !== "done" && task.endDate < today)
-    .sort(
-      (a, b) =>
-        // 期限の古い順。同値のときは id で安定させ、描画順が揺れないようにする。
-        a.endDate.localeCompare(b.endDate) || a.id.localeCompare(b.id),
-    );
+    .sort((a, b) => a.endDate.localeCompare(b.endDate) || a.id.localeCompare(b.id));
 }
 
 /**
@@ -107,15 +96,8 @@ export function computeProjectProgress(
   const countable = tasks.filter(isCountable);
 
   /**
-   * 完了率を 0〜100 の整数で返す（タスク 0 件なら null）。
-   *
-   * **100% は「全件完了」のときだけ**にする。素の `Math.round` だと 200 件中 199 件
-   * （99.5%）が 100% に切り上がり、「完了率 100% なのに未完了が残っている」という
-   * 表示になるため、未完了が1件でもあれば 99% で止める。
-   *
-   * 逆側（300件中1件 → 0%）に同様のクランプは**入れない**。0% は「まだ実質
-   * 動いていない」を素直に表しており、100% 側のような矛盾（「完了なのに残っている」）
-   * を生まないため。1件でも完了していれば 1% と出したい場合は仕様を決め直す。
+   * 未完了が残っているうちは 100% にしない（`Math.round` だけだと 99.5% が 100% になる）。
+   * 0% 側は矛盾した表示にならないので、丸めたままにする。
    */
   function toPercent(done: number, total: number): number | null {
     if (total === 0) {
@@ -136,7 +118,6 @@ export function computeProjectProgress(
       name: project.name,
       total: own.length,
       done,
-      // タスクが無いプロジェクトは 0% ではなく null。画面側で「タスクなし」と出す。
       percent: toPercent(done, own.length),
     };
   });

@@ -1,14 +1,3 @@
-/**
- * カンバンボードの Server Action のテスト（Phase 2 M8 #41）。
- *
- * `app/projects/[id]/tasks/actions.test.ts` と同じ構成。`actions.ts` は
- * `db` シングルトンと `getSession()`（内部で `next/headers` を呼ぶ）に直接依存する
- * ため、`vi.mock` で一時 DB とセッションを注入する。
- *
- * ここで検証するのは Server Action の責務、すなわち
- * 「ランタイム検証」「ドメインエラーの ActionResult 化」「予期しないエラーの再 throw」の3点。
- * 並び替えのロジック自体は lib/board/service.test.ts と lib/board/order.test.ts が持つ。
- */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -123,7 +112,6 @@ describe("app/projects/[id]/board/actions", () => {
     const result = await moveTaskOnBoardAction(projectId, foreign!.id, "done", 0);
 
     expect(result.ok).toBe(false);
-    // 実際に書き換わっていないことも確認する（メッセージだけ見て安心しない）
     const [after] = await handle.db.select().from(tasks).where(eq(tasks.id, foreign!.id));
     expect(after?.status).toBe("todo");
   });

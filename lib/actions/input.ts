@@ -1,16 +1,11 @@
 /**
- * Server Actions 共通のランタイム入力検証（公開前セキュリティ監査の指摘）。
+ * Server Actions は直接呼び出せる公開エンドポイントで、TypeScript の型注釈は実行時には消える。
+ * 画面のフォームが送らない値でも、任意の JSON を POST できる。
  *
- * **Server Actions は直接呼び出せる公開エンドポイント**であり、TypeScript の型注釈は
- * 実行時には消える。画面のフォームが送らない値でも、攻撃者は任意の JSON を POST できる。
- *
- * 監査では 14 個の Server Action のうち 13 個で `projectId` が型注釈だけで受けられており、
- * オブジェクトを渡すと drizzle/libSQL の層まで到達して未捕捉例外（500）になることを
- * 実測した。個々の action に検証を書き足すと必ず抜けが出るため、ここに集約して
- * 「ID を受け取る全ての入口で同じ関数を通す」形にする。
+ * 個々の action に検証を書き足すと抜けが出て、オブジェクトが libSQL の層まで届き 500 になるため、
+ * ID を受け取る全ての入口でここの関数を通す。
  */
 
-/** ランタイム検証に失敗したときのエラー。ドメインエラー（`ActionResult.ok=false`）として扱う。 */
 export class ActionInputError extends Error {
   constructor(message: string) {
     super(message);
@@ -36,13 +31,7 @@ const MAX_ID_LENGTH = 64;
  */
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
-/**
- * ID として受け取った値を検証して返す。
- *
- * `label` は利用者向けメッセージには使わない（「タスクが見つかりません」等に丸めて
- * ID の存在を推測させないため）。開発時に**どの引数が落ちたか**を追えるようにするための
- * 識別子で、メッセージは一律「不正な入力です」に揃える。
- */
+/** `label` は、どの引数が落ちたかを追うための識別子。どの理由で落ちても同じメッセージにする。 */
 export function assertValidId(value: unknown, label: string): string {
   if (typeof value !== "string") {
     throw new ActionInputError(`不正な入力です（${label}）`);
@@ -67,7 +56,6 @@ export function assertValidText(
     label: string;
     maxLength: number;
     required: boolean;
-    /** 未入力時のメッセージ。既存の文言を変えたくない呼び出し元のための上書き。 */
     requiredMessage?: string;
   },
 ): string {

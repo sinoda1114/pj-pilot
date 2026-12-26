@@ -1,20 +1,11 @@
 /**
- * アプリケーションドメインのスキーマ（docs/IMPLEMENTATION_PLAN.md §4）。
+ * アプリケーションドメインのスキーマ（docs/IMPLEMENTATION_PLAN.md §4）。認証まわりは auth.ts。
  *
- * 認証まわり（user / session / account / verification）はここに含めない。
- * `lib/db/schema/auth.ts`（`npx auth@1.6.26 generate` の出力）に分離している。
+ * 外部キーに `onDelete` は宣言しない（決定D-06/§4.4・リスクR-7）。Turso の HTTP 接続では
+ * `PRAGMA foreign_keys = ON` を接続ごとに保証できないため、関連行の削除は常にアプリ層で行う。
  *
- * `project_members.userId` は `user.id` への外部キー制約を持つ（Better Auth導入・
- * `scripts/seed.ts` の実ユーザー作成ベースへの書き換えと同じタイミングで追加。
- * フォローアップ課題として切り出していたもの）。`onDelete` は他のFK同様に宣言
- * しない（決定D-06/§4.4・リスクR-7。Turso の HTTP接続では `PRAGMA foreign_keys
- * = ON` を接続ごとに保証できないため、カスケード削除をDBに任せず、関連行の削除は
- * 常にアプリ層で明示的に行う設計のため）。
- *
- * `task_assignees.userId` にはFKを付けていない。`components/tasks/TaskDrawer.tsx`
- * の`TagsInput`が示す通り、担当者は実際には自由入力のラベルであり
- * （プロジェクトへのメンバー招待機能が無く、`user.id`と紐付ける手段が無い）、
- * 必ずしも実在の`user`行を指すとは限らないため。
+ * `task_assignees.userId` には外部キーを付けていない。担当者は自由入力のラベルで、
+ * 実在の `user` 行を指すとは限らないため。
  */
 
 import { sql } from "drizzle-orm";
@@ -52,11 +43,9 @@ export const projects = sqliteTable(
       .$defaultFn(() => createId()),
     name: text("name").notNull(),
     description: text("description"),
-    // 依存連動ON/OFF ①PJ単位（決定 D-... §5.1手順1）
     dependencySyncEnabled: integer("dependency_sync_enabled", { mode: "boolean" })
       .notNull()
       .default(true),
-    // 論理削除。NULL = 生存（決定 D-03）
     deletedAt: integer("deleted_at", { mode: "timestamp" }),
     ...timestamps,
   },
@@ -98,7 +87,6 @@ export const tasks = sqliteTable(
     projectId: text("project_id")
       .notNull()
       .references(() => projects.id),
-    // WBS階層。NULL = ルート。自己参照
     parentId: text("parent_id").references((): AnySQLiteColumn => tasks.id),
     title: text("title").notNull(),
     // date-only 'YYYY-MM-DD'（§3.2 の規約。タイムゾーン変換をしない）
@@ -116,7 +104,6 @@ export const tasks = sqliteTable(
       .default("task"),
     estimatedHours: real("estimated_hours"),
     actualHours: real("actual_hours"),
-    // 依存連動ON/OFF ②タスク単位ピン留め
     isPinned: integer("is_pinned", { mode: "boolean" }).notNull().default(false),
     // 同一 parentId 内の表示順（WBS階層。lib/tasks/hierarchy.ts の indent/outdent が使う）
     sortOrder: integer("sort_order").notNull().default(0),
@@ -125,14 +112,12 @@ export const tasks = sqliteTable(
     // Gantt とタスク一覧の階層表示に使われている。共用すると、カンバンで並び替えた
     // 瞬間に Gantt 側の階層の並びまで変わってしまうため、列を分ける。
     boardOrder: integer("board_order").notNull().default(0),
-    // 論理削除。NULL = 生存（決定 D-03）
     deletedAt: integer("deleted_at", { mode: "timestamp" }),
     ...timestamps,
   },
   (table) => [
     index("tasks_project_id_deleted_at_idx").on(table.projectId, table.deletedAt),
     index("tasks_parent_id_idx").on(table.parentId),
-    // カンバンの列描画（プロジェクト単位で status ごとに board_order 順）用（Phase 2 §4.1）。
     index("tasks_project_status_board_order_idx").on(
       table.projectId,
       table.status,
@@ -163,7 +148,6 @@ export const tasks = sqliteTable(
   ],
 );
 
-/** 複数担当者の中間テーブル。 */
 export const taskAssignees = sqliteTable(
   "task_assignees",
   {
@@ -207,10 +191,7 @@ export const taskDependencies = sqliteTable(
       table.predecessorId,
       table.successorId,
     ),
-    // 初版は FS 固定（§4.3）。SS/FF/SF を追加するときはここも合わせて変更する。
     check("task_dependencies_type_check", sql`${table.type} IN ('FS')`),
-    // タスクが自分自身に依存するのを防ぐ（伝播ロジックの wouldCreateCycle も
-    // 自己参照をサイクル扱いするが、DB レベルでも多層防御として持つ）。
     check(
       "task_dependencies_no_self_reference",
       sql`${table.predecessorId} != ${table.successorId}`,

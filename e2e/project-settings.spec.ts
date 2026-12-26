@@ -3,12 +3,6 @@ import { createDb } from "../lib/db/client";
 import { createProject } from "../lib/projects/service";
 import { addSessionCookies, createTestUser } from "./helpers/auth";
 
-/**
- * プロジェクト設定画面（M5 #29）: 依存連動トグルの表示・切り替え・永続化を検証する。
- * テストデータの作成はservice層を直接呼び出す（e2e/gantt.spec.ts 等と同じ方針）が、
- * 呼び出しに使う`userId`は`testUtils`で実際に作成したBetter Authユーザーのものを使う
- * （各ページの`requireLogin`が実セッションを要求するため）。
- */
 let session: Awaited<ReturnType<typeof createTestUser>>;
 let projectId: string;
 

@@ -6,13 +6,6 @@ import {
   type DashboardTask,
 } from "./metrics";
 
-/**
- * ダッシュボードの集計（Phase 2 §6.2 / M9 #46）。
- *
- * 「タスク配列 → 集計結果」の純粋関数だけを扱う。DB を使わずに書けるので、
- * 境界条件（0件・分母0・除外対象・日付の境界）はすべてここで潰す。
- */
-
 function task(overrides: Partial<DashboardTask> & { id: string }): DashboardTask {
   return {
     projectId: "p1",
@@ -163,7 +156,6 @@ describe("dashboard/metrics", () => {
         ],
       );
 
-      // 1/3 = 33.33... → 33
       expect(result[0]?.percent).toBe(33);
     });
 
@@ -198,11 +190,6 @@ describe("dashboard/metrics", () => {
 });
 
 describe("computeProjectProgress: 100% の丸め", () => {
-  /**
-   * `Math.round` のままだと 200 件中 199 件完了（99.5%）が 100% に切り上がり、
-   * 「完了率 100% なのに未完了タスクが残っている」という表示になる。
-   * 100% は「全件完了」のときだけに限る。
-   */
   it("未完了が残っているうちは 100% にしない", () => {
     const tasks = Array.from({ length: 200 }, (_, i) => ({
       id: `t${i}`,

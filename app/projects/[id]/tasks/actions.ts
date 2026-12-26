@@ -91,9 +91,6 @@ function assertValidTaskFormChanges(input: unknown): asserts input is TaskFormCh
   }
   const value = input as Record<string, unknown>;
 
-  // 制御文字（特に NUL）も弾く。`trim()` は NUL を空白として扱わないため
-  // `title = "\u0000"` が「必須」を通過してしまうが、libSQL は C 文字列として扱うので
-  // 保存時に切り捨てられて DB には空文字列が入る（監査で実測）。
   if (value.title !== undefined) {
     assertValidText(value.title, {
       label: "タイトル",
@@ -155,7 +152,6 @@ function assertValidTaskFormInput(input: unknown): asserts input is TaskFormInpu
   }
 }
 
-/** 担当者一覧（自由入力の userId 配列）をランタイムで検証・正規化する。 */
 function assertValidUserIds(value: unknown): string[] {
   if (!Array.isArray(value)) {
     throw new ActionInputError("担当者の指定が不正です");
@@ -176,7 +172,6 @@ function assertValidUserIds(value: unknown): string[] {
   return [...new Set(normalized)];
 }
 
-/** ドメインエラー（呼び出し元の入力に起因するエラー）かどうかを判定する。 */
 function isDomainError(error: unknown): error is Error {
   return (
     error instanceof UnauthorizedError ||
@@ -192,7 +187,6 @@ function toFailure(error: unknown): ActionResult {
   if (isDomainError(error)) {
     return { ok: false, message: error.message };
   }
-  // 予期しないエラーは仕様どおり再 throw する。
   throw error;
 }
 
@@ -248,9 +242,8 @@ export async function updateTaskAction(
   const session = await getSession();
 
   try {
-    // 認可を最初に通す。`assertTaskInProject` が先だと、未ログインでも DB 照会が走り、
-    // 返るメッセージの違い（「ログインが必要です」/「タスクが見つかりません」）から
-    // taskId の所属を判別できてしまう（/code-review の指摘）。
+    // 認可を最初に通す。`assertTaskInProject` が先だと、未ログインの相手がメッセージの違いから
+    // taskId の所属を判別できてしまう。
     requireLogin(session);
     const projectId = assertValidId(rawProjectId, "projectId");
     const taskId = assertValidId(rawTaskId, "taskId");

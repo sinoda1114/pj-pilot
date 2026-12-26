@@ -1,11 +1,5 @@
 "use server";
 
-/**
- * Gantt画面のドラッグ操作（移動・リサイズ・依存の追加/削除）を扱う Server Actions
- * （M4）。伝播ロジック本体は `lib/scheduling/propagate.ts`（DB非依存の純粋関数）に
- * あり、ここではセッション取得・DB取得・永続化・エラーの戻り値変換だけを行う。
- */
-
 import { revalidatePath } from "next/cache";
 import { ActionInputError, assertValidId } from "../../../../lib/actions/input";
 import { isValidDateOnly } from "../../../../lib/dates/date-only";
@@ -77,10 +71,6 @@ async function runPropagation(
   try {
     requireLogin(await getSession());
 
-    // Server Action は直接呼び出し可能な公開エンドポイントでもあるため、
-    // ブラウザのGantt操作という前提を信頼せず、引数がここで壊れていないか検証する。
-    // ID を型注釈のまま drizzle に渡すと、オブジェクトを投げられただけで
-    // libSQL 層まで到達して未捕捉例外（500）になる（監査で実測）。
     const projectId = assertValidId(rawProjectId, "projectId");
     const taskId = assertValidId(rawTaskId, "taskId");
 
@@ -180,7 +170,6 @@ async function runPropagation(
   }
 }
 
-/** タスクバーの移動確定（決定D-01: ΔはSVARが返す整数の日数をそのまま使う）。 */
 export async function moveTaskAction(
   projectId: unknown,
   taskId: unknown,
@@ -190,7 +179,6 @@ export async function moveTaskAction(
   return runPropagation(projectId, taskId, deltaDays, bypassSync, "move");
 }
 
-/** タスクバーのリサイズ確定（終了日のみΔシフト、決定D-01）。 */
 export async function resizeTaskEndAction(
   projectId: unknown,
   taskId: unknown,
@@ -227,9 +215,6 @@ export async function undoDateChangesAction(
 
     const projectId = assertValidId(rawProjectId, "projectId");
 
-    // payload の形をここで固める。以前は配列かどうかも要素の型も見ておらず、
-    // 同じ id を並べた巨大な配列を1回 POST するだけで大量の SQL を発行できた
-    // （`MAX_UNDO_CHANGES` のコメント参照）。
     if (!Array.isArray(changes)) {
       throw new ActionInputError("元に戻す内容が不正です");
     }
@@ -268,22 +253,15 @@ export async function undoDateChangesAction(
       // 規約に沿って取得したタスク一覧と突き合わせる。
       const dbTasks = await listAllTasksByProject(tx, projectId);
 
-      // **先に**削除済みタスクを落とす。`listAllTasksByProject` は削除済みも返すため
-      // （伝播が「後続が削除済みか」を見るために必要）、絞らないとゴミ箱の中のタスクの
-      // 日付まで書き換わる。一方でドラッグ確定から「元に戻す」を押すまでの間に別の誰かが
-      // 1件削除しただけで payload 全体を弾くと、他の正常なタスクまで戻せなくなる。
-      //
-      // 検証より前に落とすのが要点。順序が逆だと、削除済みタスクのスナップショットが
-      // 旧バグ由来の逆転した日付を持っていた場合に payload 全体が弾かれ、「削除済みは
-      // 除外して残りは戻す」という意図が働かない（Cursor Bugbot の指摘。実測で確認）。
+      // 検証より前に、削除済みのタスクを落とす（`listAllTasksByProject` は削除済みも返す）。
+      // 残すとゴミ箱の中の日付まで書き換わる。先に検証すると、削除済みタスクの壊れた日付が
+      // 1件あるだけで全体が拒否され、残りのタスクも戻せなくなる。
       const deletedIds = new Set(dbTasks.filter((t) => t.deletedAt !== null).map((t) => t.id));
       const applicable = uniqueChanges.filter((c) => !deletedIds.has(c.id));
 
-      // 残った分を検証する。他プロジェクトの ID・壊れた日付・逆転した日付が1つでもあれば
-      // 全体を拒否する（正規の Undo payload には現れない＝改竄とみなす）。
-      // 終了日 ≧ 開始日 は全経路で守っている不変条件（`lib/tasks/service.ts` の
-      // `assertValidDateRange`）。ここだけ抜けていると逆転した日付を注入され、Gantt の
-      // 描画と伝播計算が壊れたうえ、フォームが弾くので UI からは直せなくなる。
+      // 他プロジェクトの ID や壊れた日付、逆転した日付が1つでもあれば全体を拒否する
+      // （正規の Undo では起こらないので、改竄とみなす）。逆転した日付が入ると Gantt の描画と
+      // 伝播計算が壊れ、フォームも弾くため UI からは直せなくなる。
       const tasksById = new Map(dbTasks.map((t) => [t.id, t]));
       const isInvalid = applicable.some(
         ({ id, before }) =>
@@ -326,7 +304,6 @@ export async function undoDateChangesAction(
 export type CreateDependencyActionResult =
   { ok: true; dependencyId: string } | { ok: false; message: string };
 
-/** Gantt上での依存作成（FS固定、決定は`lib/dependencies/service.ts`側で検証済み）。 */
 export async function createDependencyAction(
   rawProjectId: unknown,
   rawPredecessorId: unknown,
@@ -354,20 +331,15 @@ export async function deleteDependencyAction(
 ): Promise<ActionResult> {
   try {
     const session = await getSession();
-    // 認可を最初に通す。DB 照会が先だと、未ログインの相手にも「存在する依存 ID なら
-    // 『ログインが必要です』、存在しない ID なら『依存が見つかりません』」と別の
-    // メッセージが返り、ID の存在オラクルになる（監査で実測）。同ファイルの
-    // `undoDateChangesAction` や tasks の `updateTaskAction` と方針を揃える。
+    // 認可を最初に通す。照会が先だと、メッセージの違いから依存 ID が実在するかを
+    // 未ログインの相手が判別できてしまう。
     requireLogin(session);
 
     const projectId = assertValidId(rawProjectId, "projectId");
     const dependencyId = assertValidId(rawDependencyId, "dependencyId");
 
-    // PJ の生存も確認する。ここだけ `getActiveProject` を通していなかったため、
-    // owner が論理削除した PJ（決定 D-05 で 30 日保持）に対してもログイン済みなら
-    // 誰でも成功し、依存レコードを**物理削除**できた（監査で実測）。
-    // `task_dependencies` に論理削除は無い（決定 D-06）ので不可逆になる。
-    // 他の全アクションと条件を揃える。
+    // PJ の生存も確認する。見ないと、owner が論理削除した PJ の依存を誰でも消せる。
+    // `task_dependencies` に論理削除は無い（決定 D-06）ので、元に戻せない。
     const project = await getActiveProject(db, projectId);
     if (!project) {
       throw new NotFoundError("プロジェクトが見つかりません");

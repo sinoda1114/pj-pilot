@@ -47,14 +47,8 @@ describe("assertValidText", () => {
     expect(assertValidText("  あ  ", options)).toBe("あ");
   });
 
-  /**
-   * `trim()` は NUL を空白として扱わないため、素朴な必須チェックは通ってしまう。
-   * ところが libSQL/SQLite は C 文字列として扱うので保存時に NUL 以降が切り捨てられ、
-   * **DB には空文字列が入る**（監査で実測）。「検証した文字列」と「保存された文字列」が
-   * 食い違うため、必須制約が実質無効化される。
-   */
   it("NUL だけの文字列を拒否する（素朴な trim では必須チェックを通ってしまう）", () => {
-    expect("\u0000".trim().length).toBe(1); // 前提の確認: trim では落ちない
+    expect("\u0000".trim().length).toBe(1);
     expect(() => assertValidText("\u0000", options)).toThrow(ActionInputError);
   });
 

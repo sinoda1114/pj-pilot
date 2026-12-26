@@ -1,11 +1,6 @@
 "use client";
 
-/**
- * ダッシュボードのクライアント側（Phase 2 M9 #48・#50）。
- *
- * `@mantine/charts` は内部で Recharts を使い、コンテナの実寸を測って描画するため
- * クライアント専用。集計は済んだ状態で props として渡ってくるので、ここは描画だけ。
- */
+/** `@mantine/charts`（Recharts）はコンテナの実寸を測って描画するため、クライアント専用。 */
 
 import { BarChart, DonutChart } from "@mantine/charts";
 import { Anchor, Badge, Button, Card, Group, Stack, Table, Text, Title } from "@mantine/core";
@@ -25,26 +20,16 @@ const STATUS_COLORS: Record<BoardStatus, string> = {
   done: "green.6",
 };
 
-/**
- * 期限超過一覧の初期表示件数（未決事項 Q-2 の既定）。
- * これを超える分は「もっと見る」で展開する。全件を常時出すと画面が長くなりすぎるため。
- */
 const OVERDUE_PREVIEW_COUNT = 20;
 
-/** 横棒グラフの Y 軸（プロジェクト名）の幅。日本語名が切れない程度に確保する。 */
 const Y_AXIS_WIDTH = 140;
 
-/** Y軸に収まる長さ。これを超える名前は末尾を省略する（軸幅を無限に広げないため）。 */
 const PROJECT_NAME_MAX_CHARS = 9;
 
 function truncateProjectName(name: string): string {
   return name.length > PROJECT_NAME_MAX_CHARS ? `${name.slice(0, PROJECT_NAME_MAX_CHARS)}…` : name;
 }
 
-/**
- * 期限超過一覧の CSV 列定義。表の列（プロジェクト/タスク/ステータス/終了日）に合わせる。
- * ステータスは DB の英字 enum ではなく日本語ラベルで出す（決定 D-19）。
- */
 const OVERDUE_CSV_COLUMNS: CsvColumn<OverdueTaskRow>[] = [
   { header: "プロジェクト", value: (task) => task.projectName },
   { header: "タスク", value: (task) => task.title },
@@ -79,15 +64,8 @@ export function DashboardClient({ data, today }: { data: DashboardData; today: s
     : overdueTasks.slice(0, OVERDUE_PREVIEW_COUNT);
 
   /**
-   * 期限超過タスクを CSV でダウンロードする。
-   *
-   * 「もっと見る」で折りたたまれている分も含めて**全件**出す。ここでの省略は
-   * 画面が長くなりすぎないための表示上の都合にすぎず、20 件で切れたファイルが
-   * 出てくる方が利用者の意図から外れるため。
-   * ファイル名の日付は画面に出している基準日（サーバー側で
-   * `todayInTimeZone("Asia/Tokyo")` として求めた値）と同じものを使い、
-   * 「どの日を基準に抽出した一覧か」がファイル名と画面で食い違わないようにする。
-   * Excel で開かれる前提なので BOM を付ける。
+   * 画面で折りたたまれている分も含めて全件を出す。
+   * ファイル名の日付は、画面に出している基準日と揃える。
    */
   function handleDownloadOverdueCsv() {
     const csv = toExcelCsv(overdueTasks, OVERDUE_CSV_COLUMNS);
@@ -150,9 +128,7 @@ export function DashboardClient({ data, today }: { data: DashboardData; today: s
                 withTooltip
                 gridAxis="x"
                 xAxisProps={{ domain: [0, 100], unit: "%" }}
-                // Y軸の幅を明示する。既定（60px）のままだと日本語のプロジェクト名が
-                // 頭から切れて「ステム刷新」のように読めなくなる（実機の
-                // スクリーンショットで確認して修正）。長い名前は末尾を省略する。
+                // 既定の幅（60px）だと、日本語のプロジェクト名が頭から切れる。
                 yAxisProps={{ width: Y_AXIS_WIDTH, tickFormatter: truncateProjectName }}
               />
               <Text size="xs" c="dimmed" mt="xs">
@@ -177,7 +153,6 @@ export function DashboardClient({ data, today }: { data: DashboardData; today: s
             <Badge color={overdueTasks.length > 0 ? "red" : "gray"} variant="light">
               {overdueTasks.length}
             </Badge>
-            {/* 0 件のときはボタン自体を出さない。中身のない CSV を渡しても使い道がないため。 */}
             {overdueTasks.length > 0 ? (
               <Button
                 variant="default"

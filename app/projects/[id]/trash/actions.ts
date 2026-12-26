@@ -1,13 +1,5 @@
 "use server";
 
-/**
- * ゴミ箱画面の Server Action（M1 #9c）。
- *
- * ドメインエラー（`NotFoundError` 等）は catch して `ActionResult` に変換し、
- * 予期しないエラーはそのまま再 throw する（呼び出し側の Client Component が
- * 「なぜ失敗したか」を画面に出せるようにするため。想定外のエラーまで握り潰すと
- * 障害の発見が遅れるので区別する）。
- */
 import { revalidatePath } from "next/cache";
 import { ActionInputError, assertValidId } from "../../../../lib/actions/input";
 import { requireLogin } from "../../../../lib/auth/authz";
@@ -41,8 +33,8 @@ export async function restoreTaskAction(
   let projectId: string;
 
   try {
-    // 認可を最初に通す。境界チェックが先だと、未ログインでも DB 照会が走り、返る
-    // メッセージの違いからゴミ箱内タスクの所属を判別できてしまう（/code-review の指摘）。
+    // 認可を最初に通す。境界チェックが先だと、未ログインの相手がメッセージの違いから
+    // ゴミ箱内タスクの所属を判別できてしまう。
     requireLogin(session);
 
     projectId = assertValidId(rawProjectId, "projectId");

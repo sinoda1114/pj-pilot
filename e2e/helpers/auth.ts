@@ -72,7 +72,6 @@ export async function createTestUser(overrides: { email: string; name: string })
   }
 }
 
-/** `createTestUser`が発行したCookieを、実際のテスト用`context`へ注入する。 */
 export async function addSessionCookies(
   context: BrowserContext,
   cookies: Awaited<ReturnType<typeof createTestUser>>["cookies"],
@@ -91,12 +90,8 @@ export async function addSessionCookies(
 }
 
 /**
- * テスト用ユーザーを作成し、ログイン済みのCookieを`context`へ注入する。
- * 返り値の`userId`は、既存の直接`service.ts`呼び出しでのテストデータ作成
- * （`createProject(db, { userId }, ...)`等）にそのまま使う。
- * 1テストにつき1回ログインすれば十分なファイル（`context`がbeforeAllより前に
- * 使えない構成が不要なケース）向け。beforeAllでテストデータを準備するファイルは
- * `createTestUser` + `addSessionCookies`を組み合わせて使う。
+ * `context` が使えない beforeAll でデータを準備するファイルは、
+ * `createTestUser` + `addSessionCookies` を使う。
  */
 export async function createLoggedInSession(
   context: BrowserContext,

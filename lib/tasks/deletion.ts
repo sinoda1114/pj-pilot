@@ -83,7 +83,6 @@ export async function deleteTaskSubtree(
   });
 }
 
-/** 子を繰り上げて親だけ削除。子の `parent_id` を祖父に付け替える（決定 D-02）。 */
 export async function promoteChildrenAndDeleteTask(
   db: LibSQLDatabase<typeof schema>,
   session: AuthSession | null,
@@ -91,9 +90,8 @@ export async function promoteChildrenAndDeleteTask(
 ): Promise<void> {
   requireLogin(session);
 
-  // 子の一覧取得・繰り上げ・タスク自体の削除を1つのトランザクションにまとめる。
-  // 分けて書くと、取得後に増えた子が繰り上げ対象から漏れたり、繰り上げと削除の
-  // 片方だけが成功する中途半端な状態が起こり得るため（TOCTOU対策。セキュリティレビュー指摘）。
+  // 分けて書くと、取得後に増えた子が繰り上げから漏れたり、繰り上げと削除の片方だけが
+  // 成功したりする（TOCTOU 対策）。
   await db.transaction(async (tx) => {
     const task = await getActiveTask(tx, taskId);
     if (!task) {
@@ -164,8 +162,7 @@ export async function restoreTask(
     const visited = new Set<string>([taskId]);
     let ancestorId = task.parentId;
 
-    // 循環した parent_id（本来は起こらないはずの壊れたデータ）でも無限ループしないよう
-    // visited で防御する（lib/scheduling/propagate.ts と同じ方針）。
+    // parent_id が循環している壊れたデータでも止まるよう、訪問済みで打ち切る。
     while (ancestorId && !visited.has(ancestorId)) {
       visited.add(ancestorId);
       const ancestor = await getTaskById(tx, ancestorId);
@@ -178,7 +175,6 @@ export async function restoreTask(
       ancestorId = ancestor.parentId;
     }
 
-    // 親 ID を後段で引き直さずに済むよう、走査中に行そのものを覚えておく。
     const restoredById = new Map<string, { parentId: string | null }>([
       [taskId, { parentId: task.parentId }],
     ]);
@@ -244,7 +240,6 @@ async function collectSameDeletionDescendantIds(
       break;
     }
     for (const child of await listChildrenIncludingDeleted(db, current)) {
-      // 循環した parent_id（本来は起こらない壊れたデータ）でも無限ループしない。
       if (visited.has(child.id)) {
         continue;
       }

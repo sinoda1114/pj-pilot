@@ -11,7 +11,6 @@ import { purgeExpiredTrash } from "./purge";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** テスト用の「今」を固定する。相対日数計算をブレさせないため。 */
 const NOW = new Date("2026-08-07T00:00:00.000Z");
 
 function daysAgo(days: number): Date {
@@ -63,7 +62,6 @@ describe("purgeExpiredTrash（M1 #9c / §4.4(a)(b)）", () => {
     return task;
   }
 
-  /** 孤児レコードが0件であることを検証する共通アサーション（§4.4(b) の必須要求）。 */
   async function expectNoOrphans() {
     const allTasks = await handle.db.select().from(tasks);
     const taskIds = new Set(allTasks.map((t) => t.id));
@@ -139,7 +137,6 @@ describe("purgeExpiredTrash（M1 #9c / §4.4(a)(b)）", () => {
     const remainingDependencies = await handle.db.select().from(taskDependencies);
     expect(remainingDependencies).toHaveLength(0);
 
-    // 依存の反対側（predecessor / successor）自体は生存タスクなので残る。
     const predecessorAfter = await handle.db
       .select()
       .from(tasks)
@@ -227,7 +224,6 @@ describe("purgeExpiredTrash（M1 #9c / §4.4(a)(b)）", () => {
       successorId: otherTaskInExpiredProject.id,
     });
 
-    // 無関係の生存プロジェクトとそのタスクは影響を受けないことも確認する。
     const untouchedTask = await insertTask({ title: "無関係の生存タスク" });
 
     const result = await purgeExpiredTrash(handle.db, NOW);

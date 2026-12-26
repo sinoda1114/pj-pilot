@@ -1,10 +1,4 @@
-/**
- * 依存関係の CRUD + 循環検出（M4 #23）。
- *
- * 初版は FS（Finish-to-Start）固定で、ラグ属性は持たない（§4.3）。
- * 循環検出は lib/scheduling/propagate.ts の `wouldCreateCycle` をそのまま使い、
- * 伝播ロジックと判定基準がずれないようにする（§5.2）。
- */
+/** 循環の判定は伝播と同じ `wouldCreateCycle` を使い、基準がずれないようにする（§5.2）。 */
 
 import { eq } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";

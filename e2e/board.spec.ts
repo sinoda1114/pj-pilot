@@ -40,7 +40,6 @@ test.beforeAll(async () => {
   );
   newTaskProjectId = newTaskProject.id;
 
-  // 未着手に3件だけ置く。他の列は空にしておき、「空の列へ移動できる」ことも検証する。
   for (const [index, title] of ["ボードA", "ボードB", "ボードC"].entries()) {
     await createTask(handle.db, { userId: session.userId }, projectId, {
       title,
@@ -60,7 +59,6 @@ test.beforeEach(async ({ context }) => {
   await addSessionCookies(context, session.cookies);
 });
 
-/** 指定した列に並んでいるカードのタイトルを、表示順のまま返す。 */
 async function columnTitles(page: Page, status: string): Promise<string[]> {
   const cards = page.getByTestId(`board-column-${status}`).getByTestId("board-card");
   return (await cards.allInnerTexts()).map((text) => text.split("\n")[0]!.trim());
@@ -106,7 +104,6 @@ test("未着手のカードを対応中へ移動でき、リロード後も保�
     .poll(() => columnTitles(page, "in_progress"), { timeout: 10_000 })
     .toEqual(["ボードA"]);
 
-  // リロードしても保たれる ＝ ローカル state だけでなく DB に永続化されている
   await page.reload();
   await expect(page.getByTestId("board-column-in_progress")).toBeVisible();
   expect(await columnTitles(page, "in_progress")).toEqual(["ボードA"]);
@@ -133,10 +130,8 @@ test("同じ列の中で並び替えでき、リロード後も順序が保た�
 test("タスクが1件も無い列にも移動できる（空の列がドロップ先になる）", async ({ page }) => {
   await page.goto(`/projects/${projectId}/board`);
   await expect(page.getByTestId("board-column-review")).toBeVisible();
-  // 確認中は空のまま
   expect(await columnTitles(page, "review")).toEqual([]);
 
-  // 対応中（ボードA）→ 確認中 へ1つ右
   await keyboardDrag(page, "ボードA", "ArrowRight", 1);
 
   await expect.poll(() => columnTitles(page, "review"), { timeout: 10_000 }).toEqual(["ボードA"]);
@@ -177,14 +172,8 @@ test("Drawerで編集して保存すると、カードの表示も更新され�
 });
 
 /**
- * Issue #55 の回帰テスト。
- *
- * 上のテスト群は `beforeAll` で `boardOrder: index` を**明示的に**渡しているため、
- * 「画面から新規作成したタスクをドラッグする」という実際の利用経路を踏んでいない。
- * `createTaskAction` は `boardOrder` を渡さないので、採番が無いと全タスクが 0 になり、
- * その状態でドラッグすると掴んだカードが列の末尾へ飛んでいた。
- *
- * ここでは画面の「新規タスク作成」から作り、そのままカンバンで並び替える。
+ * Issue #55 の回帰テスト。上のテスト群は `boardOrder` を明示的に渡しているため、
+ * 画面から作ったタスク（渡さない経路）を動かす操作はここで確かめる。
  */
 test("画面から作ったタスクをカンバンで並び替えても、掴んだ位置に留まる（Issue #55）", async ({
   page,
@@ -192,7 +181,6 @@ test("画面から作ったタスクをカンバンで並び替えても、掴�
   const runId = Date.now().toString(36).slice(-6);
   const titles = [`新規A${runId}`, `新規B${runId}`, `新規C${runId}`];
 
-  // UI の「新規タスク作成」から3件作る（boardOrder は渡されない経路）
   await page.goto(`/projects/${newTaskProjectId}/tasks`);
   for (const title of titles) {
     await page.getByRole("button", { name: "新規タスク作成" }).click();
@@ -204,10 +192,8 @@ test("画面から作ったタスクをカンバンで並び替えても、掴�
 
   await page.goto(`/projects/${newTaskProjectId}/board`);
   await expect(page.getByTestId("board-column-todo")).toBeVisible();
-  // 作成順に並ぶこと（採番が無いと id 依存の順序になり、この時点で崩れる）
   expect(await columnTitles(page, "todo")).toEqual(titles);
 
-  // 先頭を1つ下へ動かす
   await keyboardDrag(page, titles[0]!, "ArrowDown", 1);
 
   const expected = [titles[1]!, titles[0]!, titles[2]!];
@@ -259,7 +245,6 @@ test.describe("絞り込み", () => {
     await expect(page.getByTestId("board-column-todo")).toBeVisible();
     expect(await columnTitles(page, "todo")).toEqual(["絞込用-緊急", "絞込用-高", "絞込用-中"]);
     await expect(page.getByTestId("board-count-todo")).toHaveText("3");
-    // 絞り込んでいない間は「絞り込み中」の表示を出さない
     await expect(page.getByTestId("board-filter-status")).toBeHidden();
 
     // 「高」だけを選ぶ。
@@ -272,12 +257,9 @@ test.describe("絞り込み", () => {
     await page.keyboard.press("Escape");
 
     await expect.poll(() => columnTitles(page, "todo"), { timeout: 10_000 }).toEqual(["絞込用-高"]);
-    // 件数バッジは絞り込み後の件数
     await expect(page.getByTestId("board-count-todo")).toHaveText("1");
-    // 絞り込み中である旨が出ている
     await expect(page.getByTestId("board-filter-status")).toContainText("全3件中1件");
 
-    // 「緊急」も足すと OR で2件になる
     await page.getByTestId("board-filter-priority").getByRole("combobox").click();
     await page.getByRole("option", { name: "緊急", exact: true }).click();
     await page.keyboard.press("Escape");
@@ -287,7 +269,6 @@ test.describe("絞り込み", () => {
       .toEqual(["絞込用-緊急", "絞込用-高"]);
     await expect(page.getByTestId("board-count-todo")).toHaveText("2");
 
-    // 解除すると全件に戻る
     await page.getByRole("button", { name: "絞り込みを解除" }).click();
 
     await expect

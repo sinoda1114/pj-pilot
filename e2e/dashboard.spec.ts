@@ -31,16 +31,13 @@ test.beforeAll(async () => {
   // （固定名「E2E期限超過タスク」が11件重複して実際に踏んだ）。
   const runId = Date.now().toString(36).slice(-6);
 
-  // プロジェクト名の制約は2つ（どちらも実際に踏んだ）:
-  // ①「ダッシュボード」を含めない。ヘッダーのナビゲーションリンクと同名になり
-  //   strict mode violation になる。
-  // ② 9文字以内にする。進捗率グラフの Y 軸は 9 文字（DashboardClient の
-  //   PROJECT_NAME_MAX_CHARS）で末尾を省略するため、長い名前だと一意な部分が
-  //   グラフ上から消えて getByText で見つけられなくなる。
+  // プロジェクト名の制約:
+  // ・「ダッシュボード」を含めない。ヘッダーのリンクと同名になり strict mode violation になる。
+  // ・9文字以内にする。グラフの Y 軸が末尾を省略し、getByText で見つけられなくなる
+  //   （DashboardClient の PROJECT_NAME_MAX_CHARS）。
   projectName = `集計${runId}`;
   const project = await createProject(handle.db, { userId: session.userId }, { name: projectName });
 
-  // 期限を大きく過ぎた未完了タスク（期限超過に出るはず）
   overdueTitle = `E2E期限超過 ${runId}`;
   await createTask(handle.db, { userId: session.userId }, project.id, {
     title: overdueTitle,
@@ -48,7 +45,6 @@ test.beforeAll(async () => {
     endDate: "2020-01-05",
     status: "in_progress",
   });
-  // 期限を過ぎているが完了済み（出ないはず）
   doneTitle = `E2E完了済みで期限切れ ${runId}`;
   await createTask(handle.db, { userId: session.userId }, project.id, {
     title: doneTitle,
@@ -56,7 +52,6 @@ test.beforeAll(async () => {
     endDate: "2020-01-05",
     status: "done",
   });
-  // 遠い未来（出ないはず）
   futureTitle = `E2E未来タスク ${runId}`;
   await createTask(handle.db, { userId: session.userId }, project.id, {
     title: futureTitle,
@@ -96,7 +91,6 @@ test("期限超過タスクが一覧に出る。完了済み・未来のタス�
   const table = page.getByTestId("overdue-table");
   await expect(table.getByText(overdueTitle)).toBeVisible();
 
-  // 完了済みと未来のタスクは期限超過ではない
   await expect(table.getByText(doneTitle)).toHaveCount(0);
   await expect(table.getByText(futureTitle)).toHaveCount(0);
 });
@@ -107,7 +101,6 @@ test("ステータス別タスク数とプロジェクト別進捗率が表示�
   await expect(page.getByRole("heading", { name: "ステータス別タスク数" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "プロジェクト別進捗率" })).toBeVisible();
 
-  // このテストのプロジェクトは 3件中1件が完了 = 33%。グラフに項目が出ていること
   await expect(page.getByText(projectName, { exact: false }).first()).toBeVisible();
 });
 

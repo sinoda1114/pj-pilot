@@ -18,10 +18,8 @@ next-env.d.ts
 /blob-report
 
 # env files
-# 除外はホワイトリスト方式にする。`.env` と `.env*.local` だけを列挙していると
-# Next.js が読む `.env.production` / `.env.development` / `.env.test` が追跡対象に
-# 残り、本番の値をローカル検証しようとして作ったファイルがそのまま Public リポジトリに
-# 入りうる（`git check-ignore -v .env.production` が NOT IGNORED を返すことを確認済み）。
+# Next.js は `.env.production` なども読む。除外するものを列挙すると漏れて Public リポジトリに
+# 入りうるため、すべて除外して必要なものだけを戻す。
 .env*
 !.env.example
 

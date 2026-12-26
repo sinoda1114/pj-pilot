@@ -6,15 +6,6 @@ import {
   listAssigneeOptions,
 } from "./filter";
 
-/**
- * カンバンボードの絞り込みの純粋関数（Phase 2 §5 / 未決事項 Q-3 の方針変更）。
- *
- * `lib/board/order.ts` と同じ方針で、DB も React も触らない「配列 → 配列」だけを扱う。
- * 境界条件はすべてここで潰し、`BoardClient.tsx` 側は
- * 「state → この関数を適用 → 描画」の薄い層にする。
- */
-
-/** テスト用の最小タスク。`filterBoardTasks` は id と priority しか見ない。 */
 function task(id: string, priority: string) {
   return { id, priority, title: `タスク ${id}` };
 }
@@ -111,14 +102,12 @@ describe("board/filter", () => {
     });
 
     it("優先度と担当者は AND で効く", () => {
-      // high は t3・t5。そのうち alice が担当なのは t3 だけ。
       expect(
         ids(filterBoardTasks(ALL_TASKS, { priorities: ["high"], assignees: ["alice"] }, ASSIGNEES)),
       ).toEqual(["t3"]);
     });
 
     it("AND の結果として0件になることもある", () => {
-      // urgent は t4 のみ。t4 は未割り当てなので alice では一致しない。
       expect(
         filterBoardTasks(ALL_TASKS, { priorities: ["urgent"], assignees: ["alice"] }, ASSIGNEES),
       ).toEqual([]);

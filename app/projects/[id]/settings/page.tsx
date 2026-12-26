@@ -1,7 +1,3 @@
-/**
- * プロジェクト設定画面（M5 #29）。現状は依存連動のON/OFFトグルのみを扱う
- * （§6のルート定義にあるメンバー管理・PJ削除は本Issueのスコープ外）。
- */
 import { notFound } from "next/navigation";
 import { Stack, Title } from "@mantine/core";
 import { requireLogin } from "../../../../lib/auth/authz";

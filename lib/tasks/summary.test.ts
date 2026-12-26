@@ -147,7 +147,6 @@ describe("tasks/summary", () => {
       estimatedHours: 20,
       actualHours: 8,
     });
-    // 親と同階層の兄弟（祖父の子でもある summary の一部）
     await insertTask({
       title: "叔父（親の兄弟。祖父の直接の子）",
       parentId: grandparent.id,
@@ -159,7 +158,6 @@ describe("tasks/summary", () => {
     await recomputeAndPersistAncestorSummaries(handle.db, projectId, [child.id]);
 
     const updatedParent = await getTaskById(handle.db, parent.id);
-    // 親の直接の子は child のみ: そのままコピーされる
     expect(updatedParent?.progress).toBe(40);
     expect(updatedParent?.estimatedHours).toBe(20);
     expect(updatedParent?.actualHours).toBe(8);
@@ -270,8 +268,6 @@ describe("tasks/summary", () => {
     await recomputeAndPersistAncestorSummaries(handle.db, projectId, [child.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
-    // 削除済みの子（見積1000等）が混ざっていれば数値が大きく外れるはずだが、
-    // 生きている子だけの値になっていること
     expect(updated?.estimatedHours).toBe(10);
     expect(updated?.actualHours).toBe(5);
     expect(updated?.progress).toBe(50);
@@ -306,7 +302,6 @@ describe("tasks/summary", () => {
     const a = await insertTask({ title: "A", type: "summary" });
     const b = await insertTask({ title: "B", type: "summary", parentId: a.id });
     const c = await insertTask({ title: "C", parentId: b.id, progress: 20, estimatedHours: 4 });
-    // 本来 CHECK 制約では防げない多段循環（A→B→A）を直接 SQL で作る。
     await handle.db.update(tasks).set({ parentId: b.id }).where(eq(tasks.id, a.id));
 
     await expect(
