@@ -10,27 +10,25 @@
  */
 
 import { and, eq, inArray } from "drizzle-orm";
-import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { requireLogin } from "../auth/authz";
 import type { AuthSession } from "../auth/types";
-import { getActiveTask, type Db } from "../db/queries";
+import { getActiveTask, listActiveTaskAssigneesByProject, type Db } from "../db/queries";
 import { taskAssignees } from "../db/schema";
-import type * as schema from "../db/schema";
 import { NotFoundError } from "../errors";
 
-export async function listTaskAssignees(
-  db: LibSQLDatabase<typeof schema>,
+/** プロジェクトの生存タスクの担当者を、タスク ID ごとにまとめて返す。担当者のいないタスクは含まない。 */
+export async function listAssigneesByTaskId(
+  db: Db,
   session: AuthSession | null,
-  taskId: string,
-) {
+  projectId: string,
+): Promise<Record<string, string[]>> {
   requireLogin(session);
 
-  const task = await getActiveTask(db, taskId);
-  if (!task) {
-    throw new NotFoundError("タスクが見つかりません");
+  const assigneesByTaskId: Record<string, string[]> = {};
+  for (const { taskId, userId } of await listActiveTaskAssigneesByProject(db, projectId)) {
+    (assigneesByTaskId[taskId] ??= []).push(userId);
   }
-
-  return db.select().from(taskAssignees).where(eq(taskAssignees.taskId, taskId));
+  return assigneesByTaskId;
 }
 
 /** 指定した `userIds` を唯一の担当者一覧にする（無い分は追加、余分は削除）。 */

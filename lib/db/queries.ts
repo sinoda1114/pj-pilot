@@ -9,7 +9,7 @@ import type { ResultSet } from "@libsql/client";
 import { and, asc, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
-import { projects, taskDependencies, tasks } from "./schema";
+import { projects, taskAssignees, taskDependencies, tasks } from "./schema";
 import type * as schema from "./schema";
 
 /**
@@ -117,6 +117,16 @@ export async function listActiveTasksByProject(db: Db, projectId: string) {
     .select()
     .from(tasks)
     .where(and(eq(tasks.projectId, projectId), isNull(tasks.deletedAt)));
+}
+
+/** タスク一覧とカンバン用。生存タスクの担当者を、1回の問い合わせでまとめて返す。 */
+export async function listActiveTaskAssigneesByProject(db: Db, projectId: string) {
+  return db
+    .select({ taskId: taskAssignees.taskId, userId: taskAssignees.userId })
+    .from(taskAssignees)
+    .innerJoin(tasks, eq(taskAssignees.taskId, tasks.id))
+    .where(and(eq(tasks.projectId, projectId), isNull(tasks.deletedAt)))
+    .orderBy(asc(taskAssignees.userId));
 }
 
 /**
