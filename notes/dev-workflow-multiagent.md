@@ -53,6 +53,8 @@ git worktree remove ../pj-pilot-<topic>   # マージ後に撤去
     マージ後に main の最新コミットの CI が赤なら、すぐに revert PR を出す。
     `ci.yml` は同じ ref の旧ジョブをキャンセルするため、連続マージでは途中のコミットの CI が
     「キャンセル」で終わる。最新コミットの CI が緑なら問題なしとみなし、最新がキャンセルなら再実行して確かめる。
+    main への push では、PR の CI が同じ中身を検査済みなら `ci` ジョブを省く（`npm audit` だけ調べ直す）。
+    `ci` が Skipped で実行が緑なら検査済みとみなしてよい。省いた理由は実行結果の Summary に出る。
   - CI 成功をデプロイの前提にしたくなったら、ci-standard の CD 標準
     （https://github.com/sinoda1114/ci-standard/blob/main/docs/CD.md、
     `templates/deploy-vercel-caller.yml`）で deploy.yml 方式へ移行する。その際は Vercel 側の
