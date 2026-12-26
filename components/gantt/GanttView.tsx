@@ -10,12 +10,13 @@
  * ドラッグ移動・リサイズ・依存の作成/削除は SVAR の標準インタラクションをそのまま
  * 使い（`readonly` を渡さない）、`api.intercept(...)` で確定イベントを捕捉して
  * サーバへ反映する（§2.3）。実際のイベント形状は実機で検証済み（M4着手時）:
- *   - `update-task`: `task.start` があれば移動、`task.end` のみならリサイズ。
+ *   - `update-task`: `task.start` と `task.end` の両方があれば移動、片方だけなら
+ *     その端のリサイズ。
  *     `task.start`/`task.end` の値自体は変更前のスナップショットのままで
  *     信用できないため、`diff`（整数の日数）だけを Δ として使う。
  *   - `add-link`/`delete-link`: `inProgress` は無く、確定時に1回だけ発火する。
  */
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Center, Stack, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import {
@@ -32,10 +33,12 @@ import {
   deleteDependencyAction,
   moveTaskAction,
   resizeTaskEndAction,
+  resizeTaskStartAction,
   undoDateChangesAction,
 } from "../../app/projects/[id]/gantt/actions";
 import { callAction } from "../../lib/actions/call";
-import type { SkipReason } from "../../lib/scheduling/types";
+import type { SkipReason, TaskChange } from "../../lib/scheduling/types";
+import { MAX_UNDO_CHANGES } from "../../lib/scheduling/undo";
 import {
   fromGanttEndDate,
   fromGanttStartDate,
@@ -106,8 +109,8 @@ const columns: IColumnConfig[] = [
  * 関数のどちらかを受け付け、関数を渡すとSVAR側のトークン解釈を経由せず
  * 自分で完全に文字列を制御できる）。
  *
- * ズーム（`zoom` #33）用に「日単位（既定）」「月単位（縮小）」の2段階を
- * 用意する。`zoom.levels` の各レベルは独立した `scales` を持てるため、
+ * ズーム（`zoom` #33）用に「月単位（縮小）」「日単位（既定）」の2段階を
+ * 用意する。`ZOOM_LEVELS` の各レベルは独立した `scales` を持てるため、
  * どちらのレベルでも英語に戻らず日本語表記を維持できる。
  */
 const DAY_LEVEL_SCALES: IScaleConfig[] = [
@@ -125,16 +128,25 @@ const MONTH_LEVEL_SCALES: IScaleConfig[] = [
 ];
 
 /**
- * Ctrl/Cmd+ホイールでズームする（SVAR標準の操作方法、実機確認済み。
- * `wxi-gantt` コンポーネント側に `zoom-scale` アクションとしてハードコードされて
- * おり、こちらから明示的にトリガーするAPIは無い）。既定（日単位）の
- * `DAY_LEVEL_SCALES` から、縮小すると `MONTH_LEVEL_SCALES` に切り替わる。
+ * Ctrl/Cmd+ホイールで切り替わるズームの段階。SVAR は縮小で前の要素、拡大で次の要素へ
+ * 進むため、広い範囲を見渡す段階から順に並べる。
  */
-const zoom: IZoomConfig = {
-  levels: [
-    { minCellWidth: 60, maxCellWidth: 200, scales: DAY_LEVEL_SCALES },
-    { minCellWidth: 20, maxCellWidth: 60, scales: MONTH_LEVEL_SCALES },
-  ],
+const ZOOM_LEVELS = [
+  { minCellWidth: 32, maxCellWidth: 60, scales: MONTH_LEVEL_SCALES },
+  { minCellWidth: 60, maxCellWidth: 200, scales: DAY_LEVEL_SCALES },
+] satisfies IZoomConfig["levels"];
+
+/** 利用者が変えた表示の状態。SVAR はデータを渡し直すと初期値に戻すため、こちらで覚える。 */
+interface GanttViewState {
+  closedIds: ReadonlySet<string>;
+  zoomLevel: number;
+  cellWidth: number;
+}
+
+const INITIAL_VIEW: GanttViewState = {
+  closedIds: new Set(),
+  zoomLevel: ZOOM_LEVELS.findIndex((level) => level.scales === DAY_LEVEL_SCALES),
+  cellWidth: 100,
 };
 
 const SKIP_REASON_LABEL: Record<SkipReason, string> = {
@@ -186,6 +198,27 @@ function descendantIdsOf(rows: DbTaskLike[], rootId: string): string[] {
 }
 
 export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
+  const [view, setView] = useState(INITIAL_VIEW);
+  // 表示の状態は、データが変わったときにだけ SVAR へ渡す。操作のたびに渡すと、
+  // SVAR が初期化し直して列の並べ替えや選択が消える。
+  const [input, setInput] = useState({ tasks, dependencies, view });
+  if (tasks !== input.tasks || dependencies !== input.dependencies) {
+    setInput({ tasks, dependencies, view });
+  }
+
+  return <GanttChart projectId={projectId} {...input} onViewChange={setView} />;
+}
+
+const GanttChart = memo(function GanttChart({
+  projectId,
+  tasks,
+  dependencies,
+  view,
+  onViewChange,
+}: GanttViewProps & {
+  view: GanttViewState;
+  onViewChange: (update: (current: GanttViewState) => GanttViewState) => void;
+}) {
   // Server Component から渡された初期データを保持しつつ、ドラッグ確定後の
   // サーバ確定結果は `api.exec("update-task", ...)` で SVAR 内部状態に直接
   // 反映する（`revalidatePath` によるページ全体の再取得だけに頼ると、
@@ -199,41 +232,23 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
   const dragQueueRef = useRef<Promise<void>>(Promise.resolve());
   // 移動を重ねると「直前の値」は未保存の値になるため、巻き戻し先を別に持つ。
   const pendingMovesRef = useRef(new Map<string, PendingMove>());
-  // Shift ドラッグで一時的に連動を切る（決定D-08）。SVAR の update-task
-  // イベント自体には修飾キー情報が含まれないため、ウィンドウ全体の
-  // keydown/keyup を見て現在の押下状態を追跡する。
+  // Shift ドラッグで一時的に連動を切る（決定D-08）。SVAR の update-task イベントには
+  // 修飾キーが含まれないため、ドラッグを確定させるイベントから読む。keydown/keyup で
+  // 追うと、別のタブで Shift を離したときに押したままの扱いになる。
   const shiftPressedRef = useRef(false);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Shift") shiftPressedRef.current = true;
+    const onRelease = (e: MouseEvent | TouchEvent) => {
+      shiftPressedRef.current = e.shiftKey;
     };
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "Shift") shiftPressedRef.current = false;
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
+    // SVAR も同じイベントで確定するため、先に読めるよう capture で受ける。
+    window.addEventListener("mouseup", onRelease, true);
+    window.addEventListener("touchend", onRelease, true);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("mouseup", onRelease, true);
+      window.removeEventListener("touchend", onRelease, true);
     };
   }, []);
-
-  // Server Action（`createDependencyAction` 等）の呼び出し後、Next.js が
-  // `revalidatePath` されたルートを自動的に再検証し、Server Component から
-  // 新しい `tasks`/`dependencies` が props として渡り直す。ここで state を
-  // 追従させないと、直後の再レンダリングで古い `dependencyRows` から
-  // 再計算された `links` が `Gantt` に渡り、`api.exec("add-link", ...)` で
-  // 反映したはずの内部状態を巻き戻してしまう（実機確認済み）。
-  // `useEffect` で同期すると `react-hooks/set-state-in-effect` に抵触する
-  // （カスケードするレンダーを招くため非推奨）ため、React公式が推奨する
-  // 「レンダー中に前回の props と比較して直接 setState する」パターンを使う。
-  const [prevTasks, setPrevTasks] = useState(tasks);
-  const [taskRows, setTaskRows] = useState(tasks);
-  if (tasks !== prevTasks) {
-    setPrevTasks(tasks);
-    setTaskRows(tasks);
-  }
 
   // `api.intercept(...)` は `init` コールバック内で1回だけ登録され、そのクロージャは
   // **初回レンダー時の値で固定される**（`@svar-ui/react-gantt` の dist を読んで確認）。
@@ -243,17 +258,10 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
   // 代入をレンダー中ではなく `useEffect` で行うのは `react-hooks/refs` に従うため。
   // ref を読むのはドラッグ操作のハンドラ内（コミット後・ユーザー操作時）だけなので、
   // 反映が1フレーム遅れても実害はない。
-  const taskRowsRef = useRef(taskRows);
+  const tasksRef = useRef(tasks);
   useEffect(() => {
-    taskRowsRef.current = taskRows;
-  }, [taskRows]);
-
-  const [prevDependencies, setPrevDependencies] = useState(dependencies);
-  const [dependencyRows, setDependencyRows] = useState(dependencies);
-  if (dependencies !== prevDependencies) {
-    setPrevDependencies(dependencies);
-    setDependencyRows(dependencies);
-  }
+    tasksRef.current = tasks;
+  }, [tasks]);
 
   // ドラッグ確定・Undoともこの1本のキューを経由させる。Undoだけ`dragQueueRef`を
   // 経由せず直接実行すると、キュー内で確定待ちのドラッグより先にUndoがDBの日付を
@@ -277,7 +285,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
   // 直接受け取る。以前は共有の `pendingUndoRef`（最新1件のみ保持）を参照していたため、
   // 複数のトーストが並んでいるときに古いトーストの「元に戻す」を押しても常に
   // 最新のドラッグが取り消されてしまっていた（Cursor Bugbot指摘）。
-  async function handleUndo(changes: { id: string; startDate: string; endDate: string }[]) {
+  async function handleUndo(changes: TaskChange[]) {
     const result = await callAction(() => undoDateChangesAction(projectId, changes));
     if (!result.ok) {
       notifications.show({ color: "red", title: "元に戻せませんでした", message: result.message });
@@ -287,7 +295,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
     const api = apiRef.current;
     if (api) {
       for (const change of changes) {
-        applySavedDates(api, change.id, change);
+        applySavedDates(api, change.id, change.before);
       }
     }
     notifications.show({ color: "green", title: "元に戻しました", message: "" });
@@ -296,10 +304,9 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
   async function applyDragChange(
     taskId: string,
     deltaDays: number,
-    isResize: boolean,
+    action: typeof moveTaskAction,
     bypassSync: boolean,
   ) {
-    const action = isResize ? resizeTaskEndAction : moveTaskAction;
     const result = await callAction(() => action(projectId, taskId, deltaDays, bypassSync));
 
     const api = apiRef.current;
@@ -332,13 +339,8 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
       }
     }
 
-    const undoChanges = result.result.changes.map((c) => ({
-      id: c.id,
-      startDate: c.before.startDate,
-      endDate: c.before.endDate,
-    }));
-
-    const movedCount = result.result.changes.length;
+    const changes = result.result.changes;
+    const canUndo = changes.length <= MAX_UNDO_CHANGES;
     const skippedBySameReason = new Map<string, number>();
     for (const skip of result.result.skipped) {
       skippedBySameReason.set(skip.reason, (skippedBySameReason.get(skip.reason) ?? 0) + 1);
@@ -350,7 +352,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
 
     notifications.show({
       color: "blue",
-      title: `${movedCount}件のタスクを移動しました`,
+      title: `${changes.length}件のタスクを移動しました`,
       autoClose: 8000,
       message: (
         <Stack gap="xs">
@@ -359,9 +361,13 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
               {line}
             </Text>
           ))}
-          <Button size="xs" variant="light" onClick={() => enqueue(() => handleUndo(undoChanges))}>
-            元に戻す
-          </Button>
+          {canUndo ? (
+            <Button size="xs" variant="light" onClick={() => enqueue(() => handleUndo(changes))}>
+              元に戻す
+            </Button>
+          ) : (
+            <Text size="sm">件数が多いため、元に戻せません</Text>
+          )}
         </Stack>
       ),
     });
@@ -401,33 +407,40 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
     apiRef.current?.exec("delete-link", { id: dependencyId });
   }
 
-  if (taskRows.length === 0) {
+  // SVAR は `open` が明示的に `true` のノードしか子を展開しない（`gantt-store` の
+  // ツリー実装を実測で確認）。`toGanttTasks` は DB↔SVAR の日付/ID変換のみを担う層
+  // のため `open` は持たず、既定では階層がすべて折りたたまれてしまう。
+  // そのため、利用者が折りたたんだもの以外をこのビュー層で展開状態にする。
+  // ただし子を持たないタスクにまで `open: true` を付けると、SVAR 内部のツリー展開処理
+  // （子が無いノードの `data` は `null` のまま）が `null.forEach` で例外を投げて
+  // 画面がクラッシュする（実機確認済み）。
+  // 実際に子を持つタスク（他タスクの `parentId` として参照されている ID）だけに絞る。
+  // M5 #30: ピン留めの視覚表現。グリッド列の `template` にはSVAR内部で正規化された
+  // 行データが渡ってきて、`isPinned` のようなカスタムフィールドが残っていない
+  // （実機確認済み。テキストの頭に📌を付ける表示にならなかった）。
+  // そのため、SVARへ渡す前の `text` フィールド自体に絵文字を埋め込む（`open` と
+  // 同じく、このビュー層で SVAR 渡し用のタスクデータを加工する既存の方式）。
+  const ganttTasks = useMemo(() => {
+    const parentIds = new Set(tasks.map((task) => task.parentId).filter((id) => id !== null));
+    return toGanttTasks(tasks).map((task) => {
+      const withOpen =
+        parentIds.has(task.id) && !view.closedIds.has(task.id) ? { ...task, open: true } : task;
+      return task.isPinned ? { ...withOpen, text: `📌 ${withOpen.text}` } : withOpen;
+    });
+  }, [tasks, view.closedIds]);
+  const ganttLinks = useMemo(() => toGanttLinks(dependencies), [dependencies]);
+  const zoom = useMemo<IZoomConfig>(
+    () => ({ levels: ZOOM_LEVELS, level: view.zoomLevel }),
+    [view.zoomLevel],
+  );
+
+  if (tasks.length === 0) {
     return (
       <Center h={200} style={{ border: "1px solid var(--mantine-color-default-border)" }}>
         <Text c="dimmed">タスクがまだ登録されていません。</Text>
       </Center>
     );
   }
-
-  // SVAR は `open` が明示的に `true` のノードしか子を展開しない（`gantt-store` の
-  // ツリー実装を実測で確認）。`toGanttTasks` は DB↔SVAR の日付/ID変換のみを担う層
-  // のため `open` は持たず、既定では階層がすべて折りたたまれてしまう。今回の要件
-  // 「既存タスクの階層を描画する」を満たすため、このビュー層で全ノードを展開状態
-  // にする。ただし子を持たないタスクにまで `open: true` を付けると、SVAR 内部の
-  // ツリー展開処理（子が無いノードの `data` は `null` のまま）が
-  // `null.forEach` で例外を投げて画面がクラッシュする（実機確認済み）。
-  // 実際に子を持つタスク（他タスクの `parentId` として参照されている ID）だけに絞る。
-  const parentIds = new Set(taskRows.map((task) => task.parentId).filter((id) => id !== null));
-  // M5 #30: ピン留めの視覚表現。グリッド列の `template` にはSVAR内部で正規化された
-  // 行データが渡ってきて、`isPinned` のようなカスタムフィールドが残っていない
-  // （実機確認済み。テキストの頭に📌を付ける表示にならなかった）。
-  // そのため、SVARへ渡す前の `text` フィールド自体に絵文字を埋め込む（`open` と
-  // 同じく、このビュー層で SVAR 渡し用のタスクデータを加工する既存の方式）。
-  const ganttTasks = toGanttTasks(taskRows).map((task) => {
-    const withOpen = parentIds.has(String(task.id)) ? { ...task, open: true } : task;
-    return task.isPinned ? { ...withOpen, text: `📌 ${withOpen.text}` } : withOpen;
-  });
-  const ganttLinks = toGanttLinks(dependencyRows);
 
   // `Gantt` 自体はバー/依存線の配色に使う `--wx-gantt-*` 系 CSS 変数を持たない
   // （`all.css` の `.wx-willow-theme` セレクタでのみ定義される）。`Willow` で
@@ -450,12 +463,38 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
             tasks={ganttTasks}
             links={ganttLinks}
             columns={columns}
-            scales={DAY_LEVEL_SCALES}
+            scales={ZOOM_LEVELS[view.zoomLevel]!.scales}
+            cellWidth={view.cellWidth}
             zoom={zoom}
             init={(api) => {
               apiRef.current = api;
 
+              api.on("zoom-scale", () => {
+                const state = api.getState();
+                onViewChange((current) => ({
+                  ...current,
+                  zoomLevel: state.zoom?.level ?? current.zoomLevel,
+                  cellWidth: state.cellWidth ?? current.cellWidth,
+                }));
+              });
+
+              api.on("open-task", ({ id, mode }) => {
+                onViewChange((current) => {
+                  const closedIds = new Set(current.closedIds);
+                  if (mode) {
+                    closedIds.delete(String(id));
+                  } else {
+                    closedIds.add(String(id));
+                  }
+                  return { ...current, closedIds };
+                });
+              });
+
               api.intercept("hotkey", (ev) => ALLOWED_HOTKEYS.has(ev.key));
+
+              // 行の並び順は保存できないため、行のドラッグを止める。
+              api.intercept("move-task", () => false);
+              api.intercept("drag-task", (ev) => ev.top === undefined);
 
               api.intercept("update-task", (ev) => {
                 const diff = ev.diff;
@@ -480,7 +519,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
                 //
                 // 戻す値は `api.getTask` から取る。`intercept` 時点では今回のドラッグが
                 // まだ内部状態に適用されていない（下の `before` と同じ理由）ため、これが
-                // 「ドラッグ直前の値」になる。`tasks` prop 由来の `taskRowsRef` を使うと、
+                // 「ドラッグ直前の値」になる。`tasks` prop 由来の `tasksRef` を使うと、
                 // 直前に子をドラッグして確定した直後（`revalidatePath` が返る前）に
                 // サマリーを掴んだ場合、その子だけ確定前の日付へ巻き戻ってしまい、
                 // まさに防ごうとしている画面と DB の食い違いを作る（Cursor Bugbot 指摘）。
@@ -489,7 +528,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
                 const target = api.getTask(ev.id);
                 if (target?.type === "summary") {
                   // 親子構造だけは prop 由来で引く（日付と違い、ドラッグでは変わらない）。
-                  const rows = taskRowsRef.current;
+                  const rows = tasksRef.current;
                   for (const id of [String(ev.id), ...descendantIdsOf(rows, String(ev.id))]) {
                     const authoritative = api.getTask(id);
                     if (!authoritative?.start || !authoritative?.end) {
@@ -511,21 +550,29 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
                   return false;
                 }
 
-                // `task.start` の有無で移動/リサイズを判定する（決定D-01: リサイズは
-                // 終了日のみ変更）。`task.start`/`task.end` の値自体は SVAR が
-                // 返す時点ではまだ変更前のスナップショットのため使わず、`diff`
-                // （実測で確認済みの整数の日数）だけを Δ として使う。
-                const isResize = ev.task.start === undefined && ev.task.end !== undefined;
+                // どちらの端を動かしたかは `task.start`/`task.end` の有無で判定する。
+                // マイルストーンは SVAR が終了日を持たず、移動でも `end` が無い。
+                // `task.start`/`task.end` の値自体は SVAR が返す時点ではまだ変更前の
+                // スナップショットのため使わず、`diff`（実測で確認済みの整数の日数）だけを
+                // Δ として使う。
+                const action =
+                  target?.type === "milestone"
+                    ? moveTaskAction
+                    : ev.task.end === undefined
+                      ? resizeTaskStartAction
+                      : ev.task.start === undefined
+                        ? resizeTaskEndAction
+                        : moveTaskAction;
                 // intercept の時点では今回の移動がまだ適用されていないため、
                 // 確定待ちが無ければ `api.getTask` の値が保存済みの期間になる。
                 const taskId = String(ev.id);
                 const pending = pendingMovesRef.current.get(taskId);
                 if (pending) {
                   pendingMovesRef.current.set(taskId, { ...pending, count: pending.count + 1 });
-                } else if (target?.start && target.end) {
+                } else if (target?.start) {
                   pendingMovesRef.current.set(taskId, {
                     count: 1,
-                    saved: { start: target.start, end: target.end },
+                    saved: { start: target.start, end: target.end ?? target.start },
                   });
                 }
                 // Shiftキーの押下状態は intercept 時点（ドラッグ確定の瞬間）でスナップ
@@ -538,7 +585,7 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
                 // `enqueue` 定義部のコメント参照）。`applyDragChange` 自体は内部で全
                 // エラーを `notifications` に変換して握りつぶす設計だが、万一の例外で
                 // チェーンが途切れないよう `enqueue` 側で保険の catch をしている。
-                enqueue(() => applyDragChange(taskId, diff, isResize, bypassSync));
+                enqueue(() => applyDragChange(taskId, diff, action, bypassSync));
 
                 return true; // 楽観的にローカル反映を許可し、結果はサーバ確定後に上書きする。
               });
@@ -565,4 +612,4 @@ export function GanttView({ projectId, tasks, dependencies }: GanttViewProps) {
       </div>
     </div>
   );
-}
+});

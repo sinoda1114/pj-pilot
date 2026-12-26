@@ -6,21 +6,9 @@ import { EditProjectButton } from "../../components/projects/EditProjectButton";
 import { RestoreProjectButton } from "../../components/projects/RestoreProjectButton";
 import { requireLogin } from "../../lib/auth/authz";
 import { getSession } from "../../lib/auth/session";
+import { formatDateTimeJst } from "../../lib/dates/date-time";
 import { db } from "../../lib/db";
 import { listDeletedProjects, listProjects } from "../../lib/projects/service";
-
-/**
- * ゴミ箱に入った日時の表示（`app/projects/[id]/trash/page.tsx` と同じ形式）。
- */
-function formatDeletedAt(deletedAt: Date | null): string {
-  if (!deletedAt) {
-    return "-";
-  }
-  return new Intl.DateTimeFormat("ja-JP", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(deletedAt);
-}
 
 export default async function ProjectsPage() {
   const session = await getSession();
@@ -99,7 +87,7 @@ export default async function ProjectsPage() {
                     {project.name}
                   </Text>
                   <Text size="sm" c="dimmed">
-                    削除日時: {formatDeletedAt(project.deletedAt)}
+                    削除日時: {formatDateTimeJst(project.deletedAt)}
                   </Text>
                 </Stack>
                 <RestoreProjectButton projectId={project.id} projectName={project.name} />

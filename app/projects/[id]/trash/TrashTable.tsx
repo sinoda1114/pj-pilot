@@ -13,6 +13,7 @@ import { Button } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { DataTable, type DataTableColumn } from "mantine-datatable";
 import type { InferSelectModel } from "drizzle-orm";
+import { callAction } from "../../../../lib/actions/call";
 import { priorityLabel, statusLabel } from "../../../../lib/labels";
 import type { tasks } from "../../../../lib/db/schema";
 import { restoreTaskAction } from "./actions";
@@ -43,7 +44,7 @@ export function TrashTable({ projectId, rows }: { projectId: string; rows: Trash
     setPendingId(taskId);
     startTransition(async () => {
       try {
-        const result = await restoreTaskAction(projectId, taskId);
+        const result = await callAction(() => restoreTaskAction(projectId, taskId));
         if (result.ok) {
           setRestoredIds((prev) => new Set(prev).add(taskId));
           notifications.show({ color: "green", message: "タスクを復元しました" });
