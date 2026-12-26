@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { createDb, type DbHandle } from "../lib/db/client";
 import { createProject } from "../lib/projects/service";
+import { setTaskAssignees } from "../lib/tasks/assignees";
+import { updateTask } from "../lib/tasks/service";
 import { addSessionCookies, createTestUser } from "./helpers/auth";
 
 /**
@@ -22,9 +24,13 @@ test.beforeAll(async () => {
   const resolvedUrl = process.env.TURSO_DATABASE_URL ?? "file:local.db";
   handle = createDb(resolvedUrl);
 
-  const project = await createProject(handle.db, { userId: session.userId }, {
-    name: `E2E タスクCRUD検証用 ${Date.now()}`,
-  });
+  const project = await createProject(
+    handle.db,
+    { userId: session.userId },
+    {
+      name: `E2E タスクCRUD検証用 ${Date.now()}`,
+    },
+  );
   projectId = project.id;
 });
 
@@ -73,6 +79,30 @@ test("タスクを新規作成→一覧に表示→Drawerで編集→保存が�
   const updatedRow = page.locator("tr", { hasText: updatedTitle });
   await expect(updatedRow).toBeVisible();
   await expect(updatedRow).toContainText("対応中");
+});
+
+test("古い編集画面で題名だけ直しても、他の人が変えた項目は元に戻らない", async ({ page }) => {
+  const actor = { userId: session.userId };
+  const title = `同時編集 ${Date.now()}`;
+  const task = await createTaskForTest(actor, title);
+  await setTaskAssignees(handle.db, actor, task.id, ["before"]);
+
+  await page.goto(`/projects/${projectId}/tasks`);
+  await page.getByText(title, { exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("heading", { name: "タスク詳細" })).toBeVisible();
+
+  await updateTask(handle.db, actor, task.id, { progress: 80, endDate: "2026-12-31" });
+  await setTaskAssignees(handle.db, actor, task.id, ["after"]);
+
+  await dialog.getByLabel("タイトル").fill(`${title}（修正）`);
+  await dialog.getByRole("button", { name: "保存" }).click();
+  await expect(dialog).toBeHidden();
+
+  const row = page.locator("tr", { hasText: `${title}（修正）` });
+  await expect(row).toContainText("80%");
+  await expect(row).toContainText("2026-12-31");
+  await expect(row).toContainText("after");
 });
 
 test("子タスクを持つタスクは削除方法の選択を求められる", async ({ page }) => {

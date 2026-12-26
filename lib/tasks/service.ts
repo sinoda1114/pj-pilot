@@ -155,7 +155,7 @@ async function nextBoardOrder(db: Db, projectId: string, status: string): Promis
 }
 
 export async function createTask(
-  db: LibSQLDatabase<typeof schema>,
+  db: Db,
   session: AuthSession | null,
   projectId: string,
   input: CreateTaskInput,
@@ -224,7 +224,7 @@ export async function createTask(
 }
 
 export async function updateTask(
-  db: LibSQLDatabase<typeof schema>,
+  db: Db,
   session: AuthSession | null,
   taskId: string,
   input: UpdateTaskInput,

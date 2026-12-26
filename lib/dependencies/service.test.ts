@@ -187,6 +187,19 @@ describe("dependencies/service", () => {
       );
     });
 
+    it("ゴミ箱のタスクを経由する循環なら、原因のタスク名を伝えて拒否する", async () => {
+      const a = await insertTask("A");
+      const trashed = await insertTask("消したタスク");
+      const b = await insertTask("B");
+      await createDependency(handle.db, SESSION, projectId, a.id, trashed.id);
+      await createDependency(handle.db, SESSION, projectId, trashed.id, b.id);
+      await handle.db.update(tasks).set({ deletedAt: new Date() }).where(eq(tasks.id, trashed.id));
+
+      await expect(createDependency(handle.db, SESSION, projectId, b.id, a.id)).rejects.toThrow(
+        "ゴミ箱にある「消したタスク」を復元すると循環参照になるため、この依存は追加できません",
+      );
+    });
+
     it("トランザクション: 並行して作成しても循環参照は成立しない（Amazon Q レビュー指摘の TOCTOU 対策の検証）", async () => {
       const a = await insertTask("A");
       const b = await insertTask("B");

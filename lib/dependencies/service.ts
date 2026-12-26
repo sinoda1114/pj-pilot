@@ -10,11 +10,19 @@ import { eq } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { requireLogin } from "../auth/authz";
 import type { AuthSession } from "../auth/types";
-import { getActiveProject, getActiveTask, listDependenciesByProject } from "../db/queries";
+import {
+  getActiveProject,
+  getActiveTask,
+  listActiveDependenciesByProject,
+  listDeletedTasksByProject,
+  listDependenciesByProject,
+  type Db,
+} from "../db/queries";
 import { taskDependencies } from "../db/schema";
 import type * as schema from "../db/schema";
 import { NotFoundError, ValidationError } from "../errors";
 import { wouldCreateCycle } from "../scheduling/propagate";
+import type { Dependency } from "../scheduling/types";
 
 export async function listDependencies(
   db: LibSQLDatabase<typeof schema>,
@@ -82,16 +90,23 @@ export async function createDependency(
       throw new ValidationError("同じ依存が既に存在します");
     }
 
-    const createsCycle = wouldCreateCycle(
-      existingDependencies.map((dep) => ({
-        predecessorId: dep.predecessorId,
-        successorId: dep.successorId,
-      })),
-      predecessorId,
-      successorId,
-    );
-    if (createsCycle) {
-      throw new ValidationError("この依存を追加すると循環参照になります（§5.2）");
+    if (wouldCreateCycle(existingDependencies, predecessorId, successorId)) {
+      const activeDependencies = await listActiveDependenciesByProject(tx, projectId);
+      if (wouldCreateCycle(activeDependencies, predecessorId, successorId)) {
+        throw new ValidationError("この依存を追加すると循環参照になります（§5.2）");
+      }
+      // 依存はタスクをゴミ箱に入れても残り、復元すると効力が戻る（決定 D-06）。許すと復元した
+      // 時点で循環するので拒否するが、画面に原因が見えないためタスク名を伝える。
+      const blocker = await findTrashedTaskInCycle(
+        tx,
+        projectId,
+        existingDependencies,
+        predecessorId,
+        successorId,
+      );
+      throw new ValidationError(
+        `ゴミ箱にある「${blocker.title}」を復元すると循環参照になるため、この依存は追加できません`,
+      );
     }
 
     const [dependency] = await tx
@@ -105,6 +120,27 @@ export async function createDependency(
 
     return dependency;
   });
+}
+
+/** 循環の原因になっているゴミ箱のタスクを返す。複数あるときは最初の1件。 */
+async function findTrashedTaskInCycle(
+  db: Db,
+  projectId: string,
+  dependencies: Dependency[],
+  predecessorId: string,
+  successorId: string,
+) {
+  // 循環は successor から predecessor への経路で閉じる。その経路上にあるのは、
+  // successor から到達でき、かつ predecessor へ到達できるタスクだけ。
+  const blocker = (await listDeletedTasksByProject(db, projectId)).find(
+    ({ id }) =>
+      wouldCreateCycle(dependencies, id, successorId) &&
+      wouldCreateCycle(dependencies, predecessorId, id),
+  );
+  if (!blocker) {
+    throw new Error("循環の原因になっているタスクが見つかりません");
+  }
+  return blocker;
 }
 
 /**

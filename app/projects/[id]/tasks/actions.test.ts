@@ -274,6 +274,119 @@ describe("app/projects/[id]/tasks/actions", () => {
     });
   });
 
+  describe("変えた項目だけの更新", () => {
+    async function createWithAssignee() {
+      state.session = { userId: "u1" };
+      const created = await createTaskAction(
+        projectId,
+        { title: "元タイトル", startDate: "2026-08-01", endDate: "2026-08-05", progress: 80 },
+        ["alice"],
+      );
+      if (!created.ok || !created.taskId) {
+        throw new Error("unreachable");
+      }
+      return created.taskId;
+    }
+
+    it("題名だけを渡すと、進捗・日付・担当者は変わらない", async () => {
+      const taskId = await createWithAssignee();
+
+      const result = await updateTaskAction(projectId, taskId, { title: "新タイトル" }, undefined);
+
+      expect(result).toEqual({ ok: true });
+      const [updated] = await handle.db.select().from(tasks).where(eq(tasks.id, taskId));
+      expect(updated).toMatchObject({
+        title: "新タイトル",
+        startDate: "2026-08-01",
+        endDate: "2026-08-05",
+        progress: 80,
+      });
+      const assignees = await handle.db
+        .select()
+        .from(taskAssignees)
+        .where(eq(taskAssignees.taskId, taskId));
+      expect(assignees.map((a) => a.userId)).toEqual(["alice"]);
+    });
+
+    it("終了日だけを渡しても、保存済みの開始日より前なら拒否する", async () => {
+      const taskId = await createWithAssignee();
+
+      const result = await updateTaskAction(
+        projectId,
+        taskId,
+        { endDate: "2026-07-01" },
+        undefined,
+      );
+
+      expect(result).toEqual({ ok: false, message: "終了日は開始日以降である必要があります" });
+    });
+
+    it("作成では題名・開始日・終了日を省略できない", async () => {
+      state.session = { userId: "u1" };
+      const complete = { title: "T", startDate: "2026-08-01", endDate: "2026-08-05" };
+
+      for (const key of ["title", "startDate", "endDate"] as const) {
+        const result = await createTaskAction(projectId, { ...complete, [key]: undefined }, []);
+        expect(result.ok).toBe(false);
+      }
+    });
+  });
+
+  describe("担当者の保存に失敗したとき", () => {
+    async function withFailingAssigneeInsert(run: () => Promise<void>) {
+      await handle.client.execute(
+        "CREATE TRIGGER fail_assignee BEFORE INSERT ON task_assignees BEGIN SELECT RAISE(ABORT, 'boom'); END",
+      );
+      try {
+        await run();
+      } finally {
+        await handle.client.execute("DROP TRIGGER fail_assignee");
+      }
+    }
+
+    it("作成したタスクも残らず、再試行しても重複しない", async () => {
+      state.session = { userId: "u1" };
+      const input = { title: "重複確認", startDate: "2026-08-01", endDate: "2026-08-05" };
+
+      await withFailingAssigneeInsert(async () => {
+        await expect(createTaskAction(projectId, input, ["alice"])).rejects.toThrow();
+      });
+      expect((await createTaskAction(projectId, input, ["alice"])).ok).toBe(true);
+
+      const rows = await handle.db.select().from(tasks).where(eq(tasks.title, "重複確認"));
+      expect(rows).toHaveLength(1);
+    });
+
+    it("更新したタスクの項目も元のまま残る", async () => {
+      state.session = { userId: "u1" };
+      const created = await createTaskAction(
+        projectId,
+        { title: "変更前", startDate: "2026-08-01", endDate: "2026-08-05" },
+        [],
+      );
+      const taskId = created.taskId!;
+
+      await withFailingAssigneeInsert(async () => {
+        await expect(
+          updateTaskAction(projectId, taskId, { title: "変更後" }, ["alice"]),
+        ).rejects.toThrow();
+      });
+
+      const [row] = await handle.db.select().from(tasks).where(eq(tasks.id, taskId));
+      expect(row?.title).toBe("変更前");
+    });
+  });
+
+  it("担当者に制御文字が含まれていれば ok:false を返す", async () => {
+    state.session = { userId: "u1" };
+    const result = await createTaskAction(
+      projectId,
+      { title: "T", startDate: "2026-08-01", endDate: "2026-08-05" },
+      ["alice", "alice\u0000"],
+    );
+    expect(result).toEqual({ ok: false, message: "担当者に使用できない文字が含まれています" });
+  });
+
   describe("deleteTaskAction", () => {
     it("子タスクを持つタスクは mode 指定なしだと ok:false を返す", async () => {
       state.session = { userId: "u1" };

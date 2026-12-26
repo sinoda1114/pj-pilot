@@ -13,7 +13,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { requireLogin } from "../auth/authz";
 import type { AuthSession } from "../auth/types";
-import { getActiveTask } from "../db/queries";
+import { getActiveTask, type Db } from "../db/queries";
 import { taskAssignees } from "../db/schema";
 import type * as schema from "../db/schema";
 import { NotFoundError } from "../errors";
@@ -35,7 +35,7 @@ export async function listTaskAssignees(
 
 /** 指定した `userIds` を唯一の担当者一覧にする（無い分は追加、余分は削除）。 */
 export async function setTaskAssignees(
-  db: LibSQLDatabase<typeof schema>,
+  db: Db,
   session: AuthSession | null,
   taskId: string,
   userIds: string[],

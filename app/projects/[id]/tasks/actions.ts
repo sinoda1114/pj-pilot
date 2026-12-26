@@ -13,16 +13,12 @@
  */
 
 import { revalidatePath } from "next/cache";
-import {
-  ActionInputError,
-  assertValidId,
-  assertValidText,
-} from "../../../../lib/actions/input";
+import { ActionInputError, assertValidId, assertValidText } from "../../../../lib/actions/input";
 import { requireLogin } from "../../../../lib/auth/authz";
 import { ForbiddenError, UnauthorizedError } from "../../../../lib/auth/errors";
 import { getSession } from "../../../../lib/auth/session";
 import { db } from "../../../../lib/db";
-import { getProjectScopedTask } from "../../../../lib/db/queries";
+import { getProjectScopedTask, type Db } from "../../../../lib/db/queries";
 import { NotFoundError, ValidationError } from "../../../../lib/errors";
 import { setTaskAssignees } from "../../../../lib/tasks/assignees";
 import {
@@ -43,8 +39,8 @@ export type ActionResult = { ok: true } | { ok: false; message: string };
  * 消えない）のタスクを誰でも操作し続けられる、の2つが起きる。いずれも実測で確認済み。
  * `app/projects/[id]/gantt/actions.ts` が既に行っている突き合わせと同じ趣旨。
  */
-async function assertTaskInProject(projectId: string, taskId: string): Promise<void> {
-  const task = await getProjectScopedTask(db, projectId, taskId);
+async function assertTaskInProject(tx: Db, projectId: string, taskId: string): Promise<void> {
+  const task = await getProjectScopedTask(tx, projectId, taskId);
   if (!task) {
     throw new NotFoundError("タスクが見つかりません");
   }
@@ -80,13 +76,16 @@ export interface TaskFormInput {
   isPinned?: boolean;
 }
 
+/** 編集では変えた項目だけが届く。省略された項目は保存済みの値を変えない。 */
+export type TaskFormChanges = Partial<TaskFormInput>;
+
 /**
- * クライアントから届いた値を `TaskFormInput` として扱ってよいかをランタイムで検証する。
+ * クライアントから届いた値を `TaskFormChanges` として扱ってよいかをランタイムで検証する。
  * `type`（task/summary/milestone）はこの画面からは一切受け付けない
  * （決定 D-12: Phase 1 では milestone を UI に出さない。summary はサマリー集計
  * ロジック側が管理する値のため、ここから任意に変更できるようにしない）。
  */
-function assertValidTaskFormInput(input: unknown): asserts input is TaskFormInput {
+function assertValidTaskFormChanges(input: unknown): asserts input is TaskFormChanges {
   if (typeof input !== "object" || input === null) {
     throw new ActionInputError("不正な入力です");
   }
@@ -95,17 +94,22 @@ function assertValidTaskFormInput(input: unknown): asserts input is TaskFormInpu
   // 制御文字（特に NUL）も弾く。`trim()` は NUL を空白として扱わないため
   // `title = "\u0000"` が「必須」を通過してしまうが、libSQL は C 文字列として扱うので
   // 保存時に切り捨てられて DB には空文字列が入る（監査で実測）。
-  assertValidText(value.title, {
-    label: "タイトル",
-    maxLength: MAX_TITLE_LENGTH,
-    required: true,
-    requiredMessage: "タイトルは必須です",
-  });
-  if (typeof value.startDate !== "string" || !DATE_ONLY_PATTERN.test(value.startDate)) {
-    throw new ActionInputError("開始日の形式が不正です");
+  if (value.title !== undefined) {
+    assertValidText(value.title, {
+      label: "タイトル",
+      maxLength: MAX_TITLE_LENGTH,
+      required: true,
+      requiredMessage: "タイトルは必須です",
+    });
   }
-  if (typeof value.endDate !== "string" || !DATE_ONLY_PATTERN.test(value.endDate)) {
-    throw new ActionInputError("終了日の形式が不正です");
+  for (const [key, label] of [
+    ["startDate", "開始日"],
+    ["endDate", "終了日"],
+  ] as const) {
+    const date = value[key];
+    if (date !== undefined && (typeof date !== "string" || !DATE_ONLY_PATTERN.test(date))) {
+      throw new ActionInputError(`${label}の形式が不正です`);
+    }
   }
   if (
     value.priority !== undefined &&
@@ -113,10 +117,7 @@ function assertValidTaskFormInput(input: unknown): asserts input is TaskFormInpu
   ) {
     throw new ActionInputError("優先度の値が不正です");
   }
-  if (
-    value.status !== undefined &&
-    !STATUSES.includes(value.status as (typeof STATUSES)[number])
-  ) {
+  if (value.status !== undefined && !STATUSES.includes(value.status as (typeof STATUSES)[number])) {
     throw new ActionInputError("ステータスの値が不正です");
   }
   if (
@@ -143,6 +144,17 @@ function assertValidTaskFormInput(input: unknown): asserts input is TaskFormInpu
   }
 }
 
+/** 新規作成では、省略すると保存できない項目がそろっていることも確かめる。 */
+function assertValidTaskFormInput(input: unknown): asserts input is TaskFormInput {
+  assertValidTaskFormChanges(input);
+  if (input.title === undefined) {
+    throw new ActionInputError("タイトルは必須です");
+  }
+  if (input.startDate === undefined || input.endDate === undefined) {
+    throw new ActionInputError("開始日と終了日は必須です");
+  }
+}
+
 /** 担当者一覧（自由入力の userId 配列）をランタイムで検証・正規化する。 */
 function assertValidUserIds(value: unknown): string[] {
   if (!Array.isArray(value)) {
@@ -155,11 +167,11 @@ function assertValidUserIds(value: unknown): string[] {
     if (typeof entry !== "string") {
       throw new ActionInputError("担当者の指定が不正です");
     }
-    const trimmed = entry.trim();
-    if (trimmed.length === 0 || trimmed.length > MAX_USER_ID_LENGTH) {
-      throw new ActionInputError("担当者IDが不正です");
-    }
-    return trimmed;
+    return assertValidText(entry, {
+      label: "担当者",
+      maxLength: MAX_USER_ID_LENGTH,
+      required: true,
+    });
   });
   return [...new Set(normalized)];
 }
@@ -197,21 +209,24 @@ export async function createTaskAction(
     assertValidTaskFormInput(input);
     const userIds = assertValidUserIds(assigneeUserIds);
 
-    const created = await createTask(db, session, projectId, {
-      title: input.title.trim(),
-      startDate: input.startDate,
-      endDate: input.endDate,
-      priority: input.priority,
-      status: input.status,
-      progress: input.progress,
-      estimatedHours: input.estimatedHours ?? undefined,
-      actualHours: input.actualHours ?? undefined,
-      isPinned: input.isPinned,
+    // 担当者の保存だけが失敗したときにタスクが残ると、再試行で同じタスクが増える。
+    const created = await db.transaction(async (tx) => {
+      const task = await createTask(tx, session, projectId, {
+        title: input.title.trim(),
+        startDate: input.startDate,
+        endDate: input.endDate,
+        priority: input.priority,
+        status: input.status,
+        progress: input.progress,
+        estimatedHours: input.estimatedHours ?? undefined,
+        actualHours: input.actualHours ?? undefined,
+        isPinned: input.isPinned,
+      });
+      if (userIds.length > 0) {
+        await setTaskAssignees(tx, session, task.id, userIds);
+      }
+      return task;
     });
-
-    if (userIds.length > 0) {
-      await setTaskAssignees(db, session, created.id, userIds);
-    }
 
     revalidatePath(`/projects/${projectId}/tasks`);
     return { ok: true, taskId: created.id };
@@ -220,6 +235,10 @@ export async function createTaskAction(
   }
 }
 
+/**
+ * `input` と `assigneeUserIds` には変えた項目だけを渡す。省略した項目は書き込まないので、
+ * 画面を開いた後に他の人が変えた値を、古い値で上書きしない。
+ */
 export async function updateTaskAction(
   rawProjectId: unknown,
   rawTaskId: unknown,
@@ -235,26 +254,29 @@ export async function updateTaskAction(
     requireLogin(session);
     const projectId = assertValidId(rawProjectId, "projectId");
     const taskId = assertValidId(rawTaskId, "taskId");
-    assertValidTaskFormInput(input);
-    const userIds = assertValidUserIds(assigneeUserIds);
-    await assertTaskInProject(projectId, taskId);
+    assertValidTaskFormChanges(input);
+    const userIds = assigneeUserIds === undefined ? undefined : assertValidUserIds(assigneeUserIds);
 
-    await updateTask(db, session, taskId, {
-      title: input.title.trim(),
-      startDate: input.startDate,
-      endDate: input.endDate,
-      priority: input.priority,
-      status: input.status,
-      progress: input.progress,
-      // `updateTask` は Partial 更新（キー省略 = 変更しない）を前提にしているため、
-      // `undefined`（キー省略）と `null`（明示的にクリア）を区別して素通しする。
-      // `?? null` にすると省略時まで毎回クリア扱いになり、部分更新の意味が壊れる。
-      estimatedHours: input.estimatedHours,
-      actualHours: input.actualHours,
-      isPinned: input.isPinned,
+    await db.transaction(async (tx) => {
+      await assertTaskInProject(tx, projectId, taskId);
+      await updateTask(tx, session, taskId, {
+        title: input.title?.trim(),
+        startDate: input.startDate,
+        endDate: input.endDate,
+        priority: input.priority,
+        status: input.status,
+        progress: input.progress,
+        // `updateTask` は Partial 更新（キー省略 = 変更しない）を前提にしているため、
+        // `undefined`（キー省略）と `null`（明示的にクリア）を区別して素通しする。
+        // `?? null` にすると省略時まで毎回クリア扱いになり、部分更新の意味が壊れる。
+        estimatedHours: input.estimatedHours,
+        actualHours: input.actualHours,
+        isPinned: input.isPinned,
+      });
+      if (userIds !== undefined) {
+        await setTaskAssignees(tx, session, taskId, userIds);
+      }
     });
-
-    await setTaskAssignees(db, session, taskId, userIds);
 
     revalidatePath(`/projects/${projectId}/tasks`);
     return { ok: true };
@@ -280,7 +302,7 @@ export async function deleteTaskAction(
     requireLogin(session);
     const projectId = assertValidId(rawProjectId, "projectId");
     const taskId = assertValidId(rawTaskId, "taskId");
-    await assertTaskInProject(projectId, taskId);
+    await assertTaskInProject(db, projectId, taskId);
 
     if (mode === "subtree") {
       await deleteTaskSubtree(db, session, taskId);
@@ -309,7 +331,7 @@ export async function setTaskAssigneesAction(
     const projectId = assertValidId(rawProjectId, "projectId");
     const taskId = assertValidId(rawTaskId, "taskId");
     const validated = assertValidUserIds(userIds);
-    await assertTaskInProject(projectId, taskId);
+    await assertTaskInProject(db, projectId, taskId);
     await setTaskAssignees(db, session, taskId, validated);
 
     revalidatePath(`/projects/${projectId}/tasks`);
