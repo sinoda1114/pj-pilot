@@ -1,18 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-/**
- * 未ログイン時の入り口の足切り（`proxy.ts`）の e2e。
- *
- * 認証まわりは「データが漏れないこと」だけでなく「ログイン画面へ導かれること」も
- * 要件のうち。ページ側の `requireLogin` は例外を投げるだけなので、そこに落ちると
- * 利用者にはログイン導線ではなく汎用エラー画面が出てしまう（実際に `/dashboard` が
- * proxy の matcher から漏れていてこの状態だった）。
- *
- * 新しいトップレベルのルートを足したら、このファイルの `PROTECTED_PATHS` にも
- * 追加すること。ここが増えないまま画面だけ増えると、同じ漏れが静かに再発する。
- */
-
-/** ログインが要る画面。`proxy.ts` の `config.matcher` と対応させる。 */
+/** 代表的な画面だけを実際に開いて確かめる。全画面が対象になっているかは `proxy.test.ts` が確かめる。 */
 const PROTECTED_PATHS = [
   "/projects",
   "/projects/does-not-exist/tasks",
