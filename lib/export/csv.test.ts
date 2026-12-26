@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCsvFileName, toCsv, UTF8_BOM, withUtf8Bom, type CsvColumn } from "./csv";
+import { buildCsvFileName, toCsv, toExcelCsv, UTF8_BOM, type CsvColumn } from "./csv";
 
 interface SampleRow {
   title: string;
@@ -127,24 +127,38 @@ describe("toCsv", () => {
   });
 });
 
-describe("withUtf8Bom", () => {
+describe("toExcelCsv", () => {
+  const titleOnly: CsvColumn<SampleRow>[] = [{ header: "タイトル", value: (r) => r.title }];
+
   it("先頭に UTF-8 BOM を付ける（Excel の文字化け対策）", () => {
-    const csv = toCsv([row()], [{ header: "タイトル", value: (r) => r.title }]);
-
-    expect(withUtf8Bom(csv)).toBe(`${UTF8_BOM}${csv}`);
-    expect(withUtf8Bom(csv).codePointAt(0)).toBe(0xfeff);
+    expect(toExcelCsv([row({ title: "設計" })], titleOnly)).toBe(`${UTF8_BOM}タイトル\r\n設計`);
   });
 
-  it("すでに BOM が付いている場合は二重に付けない", () => {
-    expect(withUtf8Bom(`${UTF8_BOM}あ,い`)).toBe(`${UTF8_BOM}あ,い`);
+  it.each(["=1+1", "+1", "-1", "@SUM(A1)", "\t=1", "＝1+1", "＋1", "－1", "＠SUM(A1)"])(
+    "数式として解釈されうる値は文字列にする: %j",
+    (title) => {
+      expect(toExcelCsv([row({ title })], titleOnly)).toBe(`${UTF8_BOM}タイトル\r\n'${title}`);
+    },
+  );
+
+  it("数式の値にカンマや引用符があっても、無害化してから囲む", () => {
+    expect(toExcelCsv([row({ title: '=HYPERLINK("https://evil.test","開く")' })], titleOnly)).toBe(
+      `${UTF8_BOM}タイトル\r\n"'=HYPERLINK(""https://evil.test"",""開く"")"`,
+    );
   });
 
-  it("空文字にも BOM を付ける", () => {
-    expect(withUtf8Bom("")).toBe(UTF8_BOM);
+  it("途中に記号がある値と、負の数値は変えない", () => {
+    const columns: CsvColumn<SampleRow>[] = [
+      { header: "タイトル", value: (r) => r.title },
+      { header: "進捗", value: (r) => r.progress },
+    ];
+    expect(toExcelCsv([row({ title: "A=B", progress: -5 })], columns)).toBe(
+      `${UTF8_BOM}タイトル,進捗\r\nA=B,-5`,
+    );
   });
 
-  it("toCsv 自体は BOM を付けない（機械処理向けに BOM なしを選べる）", () => {
-    expect(toCsv([row()], [{ header: "タイトル", value: (r) => r.title }])).not.toContain(UTF8_BOM);
+  it("toCsv は値を変えず、BOM も付けない（機械処理向け）", () => {
+    expect(toCsv([row({ title: "=1+1" })], titleOnly)).toBe("タイトル\r\n=1+1");
   });
 });
 

@@ -19,8 +19,7 @@
  * Excel は BOM の無い UTF-8 CSV を環境の既定コードページ（日本語 Windows なら CP932）
  * として読むため、日本語が文字化けする。一方で機械処理（スクリプトや別システムへの取り込み）
  * では BOM が余計な先頭バイトになり、1 列目のヘッダー名の比較を壊すことがある。
- * そのため BOM の付与は `toCsv` に含めず `withUtf8Bom` として分離し、
- * 「Excel で開く用途か、機械処理用途か」を呼び出し側が選べるようにしている。
+ * そのため BOM は `toCsv` では付けず、Excel 向けの `toExcelCsv` だけで付ける。
  *
  * 値をリテラルの不可視文字ではなくエスケープ表記で書いているのは、
  * エディタや整形ツールに落とされても壊れないようにするため。
@@ -44,15 +43,7 @@ export interface CsvColumn<TRow> {
   value: (row: TRow) => string | number | null | undefined;
 }
 
-/**
- * 1 フィールドを RFC 4180 の規則でエスケープする。
- *
- * 値の中身そのものは書き換えない。`=` や `+` で始まる値を Excel が数式として解釈する
- * 問題（CSV インジェクション）は既知だが、ここで先頭に `'` を足すと機械処理側にとっては
- * データの改変になり、「画面に見えている値がそのまま出る」という本機能の前提も崩れる。
- * 対策が必要になった場合は、この層ではなく Excel 向け（BOM 付き）の出力経路に
- * 限定して入れる方が副作用が小さい。
- */
+/** 1 フィールドを RFC 4180 の規則でエスケープする。値の中身そのものは書き換えない。 */
 function escapeField(value: string): string {
   if (!NEEDS_QUOTING_PATTERN.test(value)) {
     return value;
@@ -84,11 +75,27 @@ export function toCsv<TRow>(rows: readonly TRow[], columns: readonly CsvColumn<T
 }
 
 /**
- * CSV 文字列の先頭に UTF-8 BOM を付ける（Excel 向け）。
- * すでに BOM が付いている文字列を渡しても二重に付かない。
+ * 表計算ソフトが数式の始まりとみなす先頭文字。日本語版 Excel は全角の記号も数式として扱う。
+ * https://owasp.org/www-community/attacks/CSV_Injection
  */
-export function withUtf8Bom(csv: string): string {
-  return csv.startsWith(UTF8_BOM) ? csv : `${UTF8_BOM}${csv}`;
+const FORMULA_PREFIX_PATTERN = /^[=+\-@\t\r\n＝＋－＠]/;
+
+/**
+ * Excel で開くための CSV。BOM を付け、数式として実行されうる文字列は先頭に `'` を足して
+ * 文字列のまま表示させる（CSV インジェクション対策）。数値は対象にしない。
+ */
+export function toExcelCsv<TRow>(
+  rows: readonly TRow[],
+  columns: readonly CsvColumn<TRow>[],
+): string {
+  const safeColumns = columns.map((column) => ({
+    ...column,
+    value: (row: TRow) => {
+      const value = column.value(row);
+      return typeof value === "string" && FORMULA_PREFIX_PATTERN.test(value) ? `'${value}` : value;
+    },
+  }));
+  return `${UTF8_BOM}${toCsv(rows, safeColumns)}`;
 }
 
 /**

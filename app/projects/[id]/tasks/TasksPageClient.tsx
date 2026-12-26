@@ -17,7 +17,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { tasks } from "../../../../lib/db/schema";
 import { todayInTimeZone } from "../../../../lib/dates/date-only";
-import { buildCsvFileName, toCsv, withUtf8Bom, type CsvColumn } from "../../../../lib/export/csv";
+import { buildCsvFileName, toExcelCsv, type CsvColumn } from "../../../../lib/export/csv";
 import { downloadCsvFile } from "../../../../lib/export/csv-download";
 import { priorityLabel, statusLabel } from "../../../../lib/labels";
 import { TaskDrawer } from "../../../../components/tasks/TaskDrawer";
@@ -203,9 +203,9 @@ export function TasksPageClient({ projectId, tasks, assigneesByTaskId }: TasksPa
    * Excel で開かれる前提なので BOM を付ける（無いと日本語が文字化けする）。
    */
   function handleDownloadCsv() {
-    const csv = toCsv(records, buildTaskCsvColumns(assigneesByTaskId));
+    const csv = toExcelCsv(records, buildTaskCsvColumns(assigneesByTaskId));
     const fileName = buildCsvFileName("tasks", todayInTimeZone(CSV_TIME_ZONE));
-    downloadCsvFile(fileName, withUtf8Bom(csv));
+    downloadCsvFile(fileName, csv);
   }
 
   function handleDrawerClose() {

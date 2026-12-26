@@ -13,7 +13,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { BOARD_STATUSES, type BoardStatus } from "../../lib/board/service";
 import type { DashboardData, OverdueTaskRow } from "../../lib/dashboard/service";
-import { buildCsvFileName, toCsv, withUtf8Bom, type CsvColumn } from "../../lib/export/csv";
+import { buildCsvFileName, toExcelCsv, type CsvColumn } from "../../lib/export/csv";
 import { downloadCsvFile } from "../../lib/export/csv-download";
 import { statusLabel } from "../../lib/labels";
 
@@ -90,8 +90,8 @@ export function DashboardClient({ data, today }: { data: DashboardData; today: s
    * Excel で開かれる前提なので BOM を付ける。
    */
   function handleDownloadOverdueCsv() {
-    const csv = toCsv(overdueTasks, OVERDUE_CSV_COLUMNS);
-    downloadCsvFile(buildCsvFileName("overdue-tasks", today), withUtf8Bom(csv));
+    const csv = toExcelCsv(overdueTasks, OVERDUE_CSV_COLUMNS);
+    downloadCsvFile(buildCsvFileName("overdue-tasks", today), csv);
   }
 
   return (
