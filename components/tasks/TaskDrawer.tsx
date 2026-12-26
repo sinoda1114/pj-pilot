@@ -177,7 +177,12 @@ export function TaskDrawer({
       const result =
         mode === "create"
           ? await createTaskAction(projectId, taskInput, values.assignees)
-          : await updateTaskAction(projectId, task!.id, taskInput, values.assignees);
+          : await updateTaskAction(
+              projectId,
+              task!.id,
+              Object.fromEntries(Object.entries(taskInput).filter(([key]) => form.isDirty(key))),
+              form.isDirty("assignees") ? values.assignees : undefined,
+            );
 
       if (!result.ok) {
         notifications.show({ color: "red", title: "保存に失敗しました", message: result.message });
