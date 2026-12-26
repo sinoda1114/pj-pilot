@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UnauthorizedError } from "../auth/errors";
 import { createDb, type DbHandle } from "../db/client";
 import { getTaskById } from "../db/queries";
@@ -19,6 +19,37 @@ import { HasChildrenError } from "./errors";
 import { createTask } from "./service";
 
 const SESSION = { userId: "u1" };
+
+/** 確認の読み取りが終わり、書き込みが始まる前に1度だけ呼ばれる処理。 */
+const interleave = vi.hoisted(() => ({
+  afterCheck: undefined as (() => Promise<void>) | undefined,
+}));
+
+vi.mock("../db/queries", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../db/queries")>();
+  async function runAfterCheck() {
+    const run = interleave.afterCheck;
+    interleave.afterCheck = undefined;
+    await run?.();
+  }
+  return {
+    ...actual,
+    // deleteTask が「子が居ない」と確認する読み取り。
+    listActiveChildren: async (...args: Parameters<typeof actual.listActiveChildren>) => {
+      const rows = await actual.listActiveChildren(...args);
+      await runAfterCheck();
+      return rows;
+    },
+    // createTask が親の生存を確認した後、INSERT の前に行う読み取り。
+    listActiveBoardTasksByProject: async (
+      ...args: Parameters<typeof actual.listActiveBoardTasksByProject>
+    ) => {
+      const rows = await actual.listActiveBoardTasksByProject(...args);
+      await runAfterCheck();
+      return rows;
+    },
+  };
+});
 
 describe("tasks/deletion", () => {
   let dir: string;
@@ -43,6 +74,7 @@ describe("tasks/deletion", () => {
   });
 
   afterEach(() => {
+    interleave.afterCheck = undefined;
     try {
       handle.client.close();
     } finally {
@@ -98,28 +130,53 @@ describe("tasks/deletion", () => {
       expect(result?.deletedAt).toBeNull();
     });
 
-    it("トランザクション: 並行して子タスクが作られても「アクティブな子を持つ削除済みタスク」にはならない（セキュリティレビュー指摘の TOCTOU 対策の検証）", async () => {
-      const parent = await insertTask({ title: "親" });
+    describe("親の削除と子の作成が重なったとき", () => {
+      async function succeeded(operation: Promise<unknown>) {
+        return operation.then(
+          () => true,
+          () => false,
+        );
+      }
 
-      await Promise.allSettled([
-        deleteTask(handle.db, SESSION, parent.id),
+      const createChild = (parentId: string) =>
         createTask(handle.db, SESSION, projectId, {
-          title: "並行して作られる子",
+          title: "割り込んで作られる子",
           startDate: "2026-08-01",
           endDate: "2026-08-05",
-          parentId: parent.id,
-        }),
-      ]);
+          parentId,
+        });
 
-      const parentAfter = await getTaskById(handle.db, parent.id);
-      const children = await handle.db.select().from(tasks).where(eq(tasks.parentId, parent.id));
-      const activeChildren = children.filter((child) => child.deletedAt === null);
-
-      // 親が削除されているなら、アクティブな子が存在してはいけない
-      // （逆に子が作られたなら、親の削除は HasChildrenError で失敗しているはず）。
-      if (parentAfter?.deletedAt !== null) {
-        expect(activeChildren).toHaveLength(0);
+      async function readState(parentId: string) {
+        const parent = await getTaskById(handle.db, parentId);
+        const children = await handle.db.select().from(tasks).where(eq(tasks.parentId, parentId));
+        return { parentDeleted: parent?.deletedAt !== null, childCount: children.length };
       }
+
+      it("子の有無を確認した直後に子が作られそうになっても、削除だけが成功する", async () => {
+        const parent = await insertTask({ title: "親" });
+        let created: boolean | undefined;
+        interleave.afterCheck = async () => {
+          created = await succeeded(createChild(parent.id));
+        };
+
+        const deleted = await succeeded(deleteTask(handle.db, SESSION, parent.id));
+
+        expect({ deleted, created }).toEqual({ deleted: true, created: false });
+        expect(await readState(parent.id)).toEqual({ parentDeleted: true, childCount: 0 });
+      });
+
+      it("親の生存を確認した直後に親が削除されそうになっても、作成だけが成功する", async () => {
+        const parent = await insertTask({ title: "親" });
+        let deleted: boolean | undefined;
+        interleave.afterCheck = async () => {
+          deleted = await succeeded(deleteTask(handle.db, SESSION, parent.id));
+        };
+
+        const created = await succeeded(createChild(parent.id));
+
+        expect({ deleted, created }).toEqual({ deleted: false, created: true });
+        expect(await readState(parent.id)).toEqual({ parentDeleted: false, childCount: 1 });
+      });
     });
 
     it("論理削除済みの子は「子を持つ」とみなさない", async () => {
@@ -310,14 +367,20 @@ describe("tasks/deletion", () => {
       expect((await getTaskById(handle.db, grandchild.id))?.deletedAt).toBeNull();
     });
 
-    it("生存している祖先には触らない", async () => {
-      const root = await insertTask({ title: "root" });
+    it("生存している祖先の行は書き換えない", async () => {
+      const root = await insertTask({
+        title: "root",
+        type: "summary",
+        updatedAt: new Date("2020-01-01T00:00:00Z"),
+      });
+      await insertTask({ title: "残っている子", parentId: root.id });
       const child = await insertTask({ title: "child", parentId: root.id });
       await deleteTask(handle.db, SESSION, child.id);
 
       await restoreTask(handle.db, SESSION, child.id);
 
-      expect((await getTaskById(handle.db, root.id))?.deletedAt).toBeNull();
+      expect((await getTaskById(handle.db, child.id))?.deletedAt).toBeNull();
+      expect(await getTaskById(handle.db, root.id)).toEqual(root);
     });
 
     it("祖先の行が物理削除で消えていても、そこで打ち切って対象タスクだけ復元する", async () => {

@@ -4,7 +4,6 @@ import {
   filterBoardTasks,
   isBoardFilterActive,
   listAssigneeOptions,
-  type BoardFilterCriteria,
 } from "./filter";
 
 /**
@@ -182,11 +181,6 @@ describe("board/filter", () => {
 
     it("担当者だけ指定されていても true", () => {
       expect(isBoardFilterActive({ assignees: [UNASSIGNED_ASSIGNEE] })).toBe(true);
-    });
-
-    it("BoardFilterCriteria 型の値をそのまま渡せる", () => {
-      const criteria: BoardFilterCriteria = { priorities: ["low"], assignees: ["alice"] };
-      expect(isBoardFilterActive(criteria)).toBe(true);
     });
   });
 

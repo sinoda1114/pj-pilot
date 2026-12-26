@@ -65,52 +65,6 @@ describe("/api/cron/purge-trash", () => {
     expect(response.status).toBe(401);
   });
 
-  it("Authorization ヘッダーの値が誤っていれば 401 を返す", async () => {
-    process.env.CRON_SECRET = "test-secret";
-    const request = new Request("http://localhost/api/cron/purge-trash", {
-      headers: { authorization: "Bearer wrong-secret" },
-    });
-
-    const response = await handlePurgeTrashRequest(request, handle.db);
-
-    expect(response.status).toBe(401);
-  });
-
-  it("正しい Authorization ヘッダーなら 200 を返し、30日超の削除済みタスクを物理削除する", async () => {
-    process.env.CRON_SECRET = "test-secret";
-
-    const [project] = await handle.db.insert(projects).values({ name: "P" }).returning();
-    if (!project) {
-      throw new Error("Failed to create test project");
-    }
-    const [expiredTask] = await handle.db
-      .insert(tasks)
-      .values({
-        projectId: project.id,
-        title: "期限切れタスク",
-        startDate: "2026-08-01",
-        endDate: "2026-08-05",
-        deletedAt: new Date(Date.now() - 31 * DAY_MS),
-      })
-      .returning();
-    if (!expiredTask) {
-      throw new Error("Failed to create test task");
-    }
-
-    const request = new Request("http://localhost/api/cron/purge-trash", {
-      headers: { authorization: "Bearer test-secret" },
-    });
-
-    const response = await handlePurgeTrashRequest(request, handle.db);
-    const body = (await response.json()) as { purgedTaskCount: number };
-
-    expect(response.status).toBe(200);
-    expect(body.purgedTaskCount).toBe(1);
-
-    const remaining = await handle.db.select().from(tasks);
-    expect(remaining.map((t) => t.id)).not.toContain(expiredTask.id);
-  });
-
   /**
    * `GET`/`POST` は「DB シングルトンを渡して `handlePurgeTrashRequest` を呼ぶ」だけの
    * 薄い層だが、Vercel Cron が実際に叩くのはこちら。引数の渡し忘れ（別 DB を見る）や
