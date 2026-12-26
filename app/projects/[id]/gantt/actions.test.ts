@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { addDaysToDateOnly } from "../../../../lib/dates/date-only";
 import { createDb, type DbHandle } from "../../../../lib/db/client";
 import { projects, taskDependencies, tasks } from "../../../../lib/db/schema";
 import type { AuthSession } from "../../../../lib/auth/types";
@@ -17,6 +18,7 @@ import type { AuthSession } from "../../../../lib/auth/types";
 const state = vi.hoisted(() => ({
   db: undefined as unknown,
   session: null as AuthSession | null,
+  beforePersist: null as (() => Promise<void>) | null,
 }));
 
 vi.mock("../../../../lib/db", () => ({
@@ -32,6 +34,20 @@ vi.mock("../../../../lib/auth/session", () => ({
 vi.mock("next/cache", () => ({
   revalidatePath: () => {},
 }));
+
+// 計算と書き込みの間に別の人の操作を割り込ませるため、書き込みの直前で止められるようにする。
+vi.mock("../../../../lib/scheduling/persist", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../../lib/scheduling/persist")>();
+  return {
+    ...original,
+    persistPropagateResult: async (...args: Parameters<typeof original.persistPropagateResult>) => {
+      const interrupt = state.beforePersist;
+      state.beforePersist = null;
+      await interrupt?.();
+      return original.persistPropagateResult(...args);
+    },
+  };
+});
 
 const {
   moveTaskAction,
@@ -164,6 +180,118 @@ describe("app/projects/[id]/gantt/actions", () => {
         expect(unchanged).toMatchObject({ startDate: "2026-08-01", endDate: "2026-08-03" });
       },
     );
+  });
+
+  describe("日付の範囲", () => {
+    it.each([
+      ["9999年より後", "9999-12-30", 3],
+      ["100年より前", "0100-01-01", -1],
+    ])("後続が%sへ動く移動は拒否し、どのタスクも変更しない", async (_, date, deltaDays) => {
+      state.session = SESSION;
+      const { a, b } = await setupProjectWithChain();
+      await handle.db
+        .update(tasks)
+        .set({ startDate: date, endDate: date })
+        .where(eq(tasks.id, b.id));
+
+      const result = await moveTaskAction(projectId, a.id, deltaDays, false);
+
+      expect(result).toEqual({ ok: false, message: "移動後の日付が扱える範囲を超えます" });
+      const rows = await handle.db.select().from(tasks).where(eq(tasks.projectId, projectId));
+      expect(rows.find((row) => row.id === a.id)?.startDate).toBe("2026-08-01");
+      expect(rows.find((row) => row.id === b.id)?.startDate).toBe(date);
+    });
+
+    it("既に範囲外になっているタスクは、範囲内へ戻せる", async () => {
+      state.session = SESSION;
+      const { b } = await setupProjectWithChain();
+      await handle.db
+        .update(tasks)
+        .set({ startDate: "10000-01-02", endDate: "10000-01-02" })
+        .where(eq(tasks.id, b.id));
+
+      const result = await moveTaskAction(projectId, b.id, -3, false);
+
+      expect(result.ok).toBe(true);
+      const [row] = await handle.db.select().from(tasks).where(eq(tasks.id, b.id));
+      expect(row?.startDate).toBe("9999-12-30");
+    });
+  });
+
+  // ローカルの DB では、後から始まった書き込みは待たずに失敗する。成功と返した変更が
+  // すべて残っていることを確かめる。
+  describe("同時操作", () => {
+    let concurrent: DbHandle;
+
+    beforeAll(() => {
+      // 同じプロセス内の競合は待っても解けないので、待たずに失敗させる（CreateDbOptions 参照）。
+      concurrent = createDb(`file:${join(dir, "test.db")}`, undefined, { busyTimeoutMs: 0 });
+    });
+
+    afterAll(() => {
+      concurrent.client.close();
+    });
+
+    afterEach(() => {
+      state.db = handle.db;
+    });
+
+    /** `first` が書き込む直前に `second` を割り込ませ、それぞれが成功したかを返す。 */
+    async function interrupt(
+      first: () => Promise<{ ok: boolean }>,
+      second: () => Promise<{ ok: boolean }>,
+    ) {
+      state.db = concurrent.db;
+      let secondOk: boolean | undefined;
+      state.beforePersist = async () => {
+        secondOk = await second().then(
+          (result) => result.ok,
+          () => false,
+        );
+      };
+      const firstOk = (await first()).ok;
+      expect(secondOk).toBeDefined();
+      return [firstOk, secondOk];
+    }
+
+    it("別々の先行タスクを同時に動かしても、後続に成功した分の移動がすべて残る", async () => {
+      state.session = SESSION;
+      const { a, b } = await setupProjectWithChain();
+      const [other] = await handle.db
+        .insert(tasks)
+        .values({ projectId, title: "別の先行", startDate: "2026-08-01", endDate: "2026-08-03" })
+        .returning();
+      await handle.db
+        .insert(taskDependencies)
+        .values({ projectId, predecessorId: other!.id, successorId: b.id });
+
+      const [movedA, movedOther] = await interrupt(
+        () => moveTaskAction(projectId, a.id, 3, false),
+        () => moveTaskAction(projectId, other!.id, 5, false),
+      );
+
+      const [row] = await handle.db.select().from(tasks).where(eq(tasks.id, b.id));
+      const days = (movedA ? 3 : 0) + (movedOther ? 5 : 0);
+      expect(row?.startDate).toBe(addDaysToDateOnly("2026-08-04", days));
+    });
+
+    it("「元に戻す」と同時に動かしたタスクを、古い日付で上書きしない", async () => {
+      state.session = SESSION;
+      const { a } = await setupProjectWithChain();
+      const moved = await moveTaskAction(projectId, a.id, 3, true);
+      if (!moved.ok) {
+        throw new Error("unreachable");
+      }
+
+      const [undone, movedAgain] = await interrupt(
+        () => undoDateChangesAction(projectId, moved.result.changes),
+        () => moveTaskAction(projectId, a.id, 10, true),
+      );
+
+      const [row] = await handle.db.select().from(tasks).where(eq(tasks.id, a.id));
+      const days = (undone ? 0 : 3) + (movedAgain ? 10 : 0);
+      expect(row?.startDate).toBe(addDaysToDateOnly("2026-08-01", days));
+    });
   });
 
   describe("resizeTaskEndAction", () => {

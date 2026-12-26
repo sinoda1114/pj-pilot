@@ -281,6 +281,22 @@ function recomputeAncestorSummaries(
   return { dateChanges, summaryUpdates };
 }
 
+/**
+ * 指定したタスクの祖先 summary の進捗と工数を、日付を変えずに集計し直す。
+ * 「元に戻す」で使う（日付は保存しておいた値へ戻すので、ここでは求めない）。
+ */
+export function aggregateAncestorSummaries(
+  taskIds: string[],
+  tasks: ScheduleTask[],
+): SummaryAggregate[] {
+  return recomputeAncestorSummaries(
+    taskIds,
+    new Map(tasks.map((t) => [t.id, t])),
+    buildChildrenMap(tasks),
+    computeDepths(tasks),
+  ).summaryUpdates;
+}
+
 function buildChildrenMap(tasks: ScheduleTask[]): Map<string, string[]> {
   const map = new Map<string, string[]>();
   for (const t of tasks) {
