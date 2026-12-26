@@ -12,6 +12,7 @@ import { openConfirmModal } from "@mantine/modals";
 import { notifications } from "@mantine/notifications";
 import { useRouter } from "next/navigation";
 import { deleteProjectAction } from "../../app/projects/actions";
+import { callAction } from "../../lib/actions/call";
 
 export function DeleteProjectButton({
   projectId,
@@ -36,7 +37,7 @@ export function DeleteProjectButton({
       confirmProps: { color: "red" },
       onConfirm: () => {
         startTransition(async () => {
-          const result = await deleteProjectAction(projectId);
+          const result = await callAction(() => deleteProjectAction(projectId));
           if (result.ok) {
             notifications.show({
               color: "green",

@@ -10,6 +10,7 @@ import { useForm } from "@mantine/form";
 import { notifications } from "@mantine/notifications";
 import { useRouter } from "next/navigation";
 import { updateProjectAction } from "../../app/projects/actions";
+import { callAction } from "../../lib/actions/call";
 import {
   PROJECT_DESCRIPTION_MAX_LENGTH,
   PROJECT_NAME_MAX_LENGTH,
@@ -49,10 +50,12 @@ export function EditProjectButton({
   const handleSubmit = form.onSubmit(async (values) => {
     setSubmitting(true);
     try {
-      const result = await updateProjectAction(project.id, {
-        name: values.name,
-        description: values.description.trim() || null,
-      });
+      const result = await callAction(() =>
+        updateProjectAction(project.id, {
+          name: values.name,
+          description: values.description.trim() || null,
+        }),
+      );
 
       if (result.ok) {
         notifications.show({
