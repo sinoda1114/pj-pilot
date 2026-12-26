@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  fullSession: null as { user: { id: string; email: string } } | null,
+  fullSession: null as { user: { id: string; email: string; emailVerified: boolean } } | null,
 }));
 
 vi.mock("next/headers", () => ({
@@ -36,7 +36,7 @@ describe("getSession", () => {
 
   it("許可ドメインのユーザーならuserIdを返す", async () => {
     process.env.ALLOWED_EMAIL_DOMAINS = "example.com";
-    state.fullSession = { user: { id: "user-1", email: "alice@example.com" } };
+    state.fullSession = { user: { id: "user-1", email: "alice@example.com", emailVerified: true } };
 
     const session = await getSession();
 
@@ -45,10 +45,19 @@ describe("getSession", () => {
 
   it("許可ドメイン外のユーザーはセッションがあってもnullを返す（多層防御）", async () => {
     process.env.ALLOWED_EMAIL_DOMAINS = "example.com";
-    state.fullSession = { user: { id: "user-2", email: "eve@evil.com" } };
+    state.fullSession = { user: { id: "user-2", email: "eve@evil.com", emailVerified: true } };
 
     const session = await getSession();
 
     expect(session).toBeNull();
+  });
+
+  it("メールが未確認のユーザーは、許可ドメインのセッションがあってもnullを返す", async () => {
+    process.env.ALLOWED_EMAIL_DOMAINS = "example.com";
+    state.fullSession = {
+      user: { id: "user-3", email: "alice@example.com", emailVerified: false },
+    };
+
+    expect(await getSession()).toBeNull();
   });
 });

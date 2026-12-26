@@ -1,10 +1,10 @@
 /**
- * サインイン画面（決定D-04/D-07）。Google OAuthのみ。ドメイン制限に反した
- * 場合、Better Authはエラー情報をクエリパラメータに付けてこの画面へ
- * リダイレクトする想定のため、`error` パラメータがあれば表示する。
+ * サインイン画面（決定D-04/D-07）。Google OAuthのみ。ログインに失敗すると、
+ * Better Authが理由を `error` パラメータに付けてこの画面へリダイレクトする。
  */
 import { Alert, Center, Stack, Text, Title } from "@mantine/core";
 import { GoogleSignInButton } from "../../components/auth/GoogleSignInButton";
+import { signInErrorMessage } from "../../lib/auth/sign-in-error";
 
 export default async function SignInPage({
   searchParams,
@@ -12,6 +12,7 @@ export default async function SignInPage({
   searchParams: Promise<{ error?: string }>;
 }) {
   const { error } = await searchParams;
+  const failure = error ? signInErrorMessage(error) : null;
 
   return (
     <Center h="60vh">
@@ -20,9 +21,9 @@ export default async function SignInPage({
         <Text c="dimmed" ta="center">
           社内チーム向けの総合プロジェクト管理ツールです。
         </Text>
-        {error ? (
-          <Alert color="red" title="ログインできませんでした" w="100%">
-            許可されていないメールドメインの可能性があります。社内アカウントで再度お試しください。
+        {failure ? (
+          <Alert color="red" title={failure.title} w="100%">
+            {failure.message}
           </Alert>
         ) : null}
         <GoogleSignInButton />
