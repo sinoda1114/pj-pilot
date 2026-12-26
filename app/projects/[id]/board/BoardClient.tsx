@@ -49,7 +49,7 @@ import {
 import { notifications } from "@mantine/notifications";
 import type { InferSelectModel } from "drizzle-orm";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { TaskDrawer } from "../../../../components/tasks/TaskDrawer";
 import {
   UNASSIGNED_ASSIGNEE,
@@ -58,6 +58,7 @@ import {
   listAssigneeOptions,
   type BoardFilterCriteria,
 } from "../../../../lib/board/filter";
+import { callAction } from "../../../../lib/actions/call";
 import { moveAcrossColumns, reorderWithinColumn } from "../../../../lib/board/order";
 import {
   BOARD_COLUMN_ORDER,
@@ -128,6 +129,8 @@ export function BoardClient({
   // （Cursor Bugbot の2回目の指摘。上の同期を入れたことで生まれた競合）。
   // 確定待ちが 0 に戻った時点で再描画が走り、そのとき最新の props と同期される。
   const [pendingMoveCount, setPendingMoveCount] = useState(0);
+  // 移動を重ねると「直前の並び」は未保存の並びになるため、巻き戻し先を別に持つ。
+  const savedTasksRef = useRef<Task[]>(initialTasks);
   const [syncedTasks, setSyncedTasks] = useState<Task[]>(initialTasks);
   if (pendingMoveCount === 0 && syncedTasks !== initialTasks) {
     setSyncedTasks(initialTasks);
@@ -272,7 +275,9 @@ export function BoardClient({
       ? columns[toStatus].length
       : columns[toStatus].indexOf(overId);
 
-    const snapshot = tasks;
+    if (pendingMoveCount === 0) {
+      savedTasksRef.current = tasks;
+    }
     let optimistic: Task[];
 
     if (fromStatus === toStatus) {
@@ -306,11 +311,12 @@ export function BoardClient({
     // finally で必ず戻すこと。戻し忘れると props の変更が二度と反映されなくなる。
     setPendingMoveCount((count) => count + 1);
     try {
-      const result = await moveTaskOnBoardAction(projectId, taskId, toStatus, normalizedIndex);
+      const result = await callAction(() =>
+        moveTaskOnBoardAction(projectId, taskId, toStatus, normalizedIndex),
+      );
 
       if (!result.ok) {
-        // 失敗したら楽観更新を巻き戻す。サーバー側は何も変わっていない。
-        setTasks(snapshot);
+        setTasks(savedTasksRef.current);
         notifications.show({
           color: "red",
           title: "移動できませんでした",
@@ -319,6 +325,7 @@ export function BoardClient({
         return;
       }
 
+      savedTasksRef.current = optimistic;
       router.refresh();
     } finally {
       setPendingMoveCount((count) => count - 1);
