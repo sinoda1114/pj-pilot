@@ -37,6 +37,37 @@ test("ログインから日がたって画面を開くと、Cookie と DB の期
   }
 });
 
+test("同じタブを開いたまま日がたっても、Cookie と DB の期限が両方とも延びる", async ({
+  page,
+  context,
+}) => {
+  const { userId } = await createLoggedInSession(context, {
+    email: "e2e-session-open-tab@example.com",
+    name: "E2E Session Open Tab",
+  });
+  const { db, client } = createDb();
+  const ownSessions = eq(sessionTable.userId, userId);
+  try {
+    await page.clock.install();
+    const firstCheck = page.waitForResponse("**/api/auth/get-session");
+    await page.goto("/projects");
+    await firstCheck;
+    await db
+      .update(sessionTable)
+      .set({ expiresAt: new Date(Date.now() + 5 * DAY_MS) })
+      .where(ownSessions);
+
+    await page.clock.fastForward("01:01:00");
+
+    await expect.poll(() => sessionCookieDaysLeft(context)).toBeGreaterThan(6.9);
+    const rows = await db.select().from(sessionTable).where(ownSessions);
+    const longest = Math.max(...rows.map((row) => row.expiresAt.getTime()));
+    expect((longest - Date.now()) / DAY_MS).toBeGreaterThan(6.9);
+  } finally {
+    client.close();
+  }
+});
+
 for (const { code, text } of [
   { code: "access_denied", text: "ログインを取り消しました" },
   { code: "state_mismatch", text: "ログインの有効時間が過ぎた可能性があります" },
