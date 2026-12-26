@@ -17,12 +17,92 @@ concurrency:
 permissions:
   contents: read
 
-# `secrets: inherit` は付けない（Amazon Q の指摘を検証して採用）。
-# 呼び出し先の node-ci.yml は `secrets.*` を一切参照しておらず（実物を確認済み）、
-# CIに必要な値は非シークレットの .github/ci.env から供給される。
-# inherit を付けると使いもしないワークフローへ全シークレット（Turso のトークン等）が
-# 渡るだけなので、最小権限のため外す。呼び出し先が将来シークレットを必要としたら、
-# inherit ではなく `secrets:` マップで必要なものだけを明示的に渡すこと。
 jobs:
+  # main への push で、PR の CI が同じ中身を検査済みかを調べる。検査済みなら下の ci を省く。
+  # 省くのは main への push だけ。PR で ci を省くと必須チェックの `ci / build`・`ci / e2e` が
+  # 報告されず、マージできなくなる。
+  # 判定できないとき（API の失敗など）は省かずに全部流す。
+  reuse-pr-result:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      reuse: ${{ steps.decide.outputs.reuse }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          api() { gh api "repos/${REPO}/$1" --jq "$2"; }
+
+          # 標準出力は判定の理由。戻り値 0 のときだけ CI を省く。
+          decide() {
+            local tree parent pr head pr_run standard lock
+
+            tree="$(api "commits/${SHA}" .commit.tree.sha)" || return 1
+            parent="$(api "commits/${SHA}" '.parents[0].sha')" || return 1
+            pr="$(api "commits/${SHA}/pulls" \
+              ".[] | select(.merge_commit_sha == \"${SHA}\" and .merged_at != null) | .number")" || return 1
+            [ -n "${pr}" ] || { echo "対応する PR がない"; return 1; }
+            head="$(api "pulls/${pr}" .head.sha)" || return 1
+
+            [ "$(api "commits/${head}" .commit.tree.sha)" = "${tree}" ] ||
+              { echo "PR #${pr} の先端と中身が違う"; return 1; }
+            # PR の CI は「PR と main の合成結果」を検査する。PR が直前の main を取り込んでいれば、
+            # 合成結果は PR の先端と同じ中身になる。
+            [ "$(api "compare/${parent}...${head}" .behind_by)" = "0" ] ||
+              { echo "PR #${pr} が直前の main を取り込んでいない"; return 1; }
+            pr_run="$(api "actions/workflows/ci.yml/runs?event=pull_request&head_sha=${head}&per_page=1" \
+              '.workflow_runs[0] | select(.conclusion == "success") | .id')" || return 1
+            [ -n "${pr_run}" ] || { echo "PR #${pr} の CI が成功していない"; return 1; }
+
+            # 標準CI は @main 参照なので、PR の CI の後に検査が変わっていることがある。
+            standard="$(api "actions/runs/${RUN_ID}" '.referenced_workflows[].sha')" || return 1
+            [ -n "${standard}" ] || { echo "標準CI の版が分からない"; return 1; }
+            [ "$(api "actions/runs/${pr_run}" '.referenced_workflows[].sha')" = "${standard}" ] ||
+              { echo "PR #${pr} の CI の後に標準CI が変わった"; return 1; }
+
+            # PR から読める npm のキャッシュは main の CI が作る。依存が変わったら作り直す。
+            lock="$(api "contents/package-lock.json?ref=${SHA}" .sha)" || return 1
+            [ "$(api "contents/package-lock.json?ref=${parent}" .sha)" = "${lock}" ] ||
+              { echo "package-lock.json が変わった"; return 1; }
+
+            # 脆弱性の情報は日々変わるので、中身が同じでも調べ直す。見つかったら ci を流し、
+            # 例外リスト（.github/audit-allowlist）を含む合否は標準CIに任せる。
+            cd "$(mktemp -d)" || return 1
+            for f in package.json package-lock.json; do
+              gh api -H "Accept: application/vnd.github.raw+json" \
+                "repos/${REPO}/contents/${f}?ref=${SHA}" > "${f}" || return 1
+            done
+            npm audit --package-lock-only --audit-level=high >&2 ||
+              { echo "npm audit が通らない"; return 1; }
+
+            echo "PR #${pr} の CI が同じ中身を検査済み"
+          }
+
+          if reason="$(decide)"; then
+            echo "reuse=true" >> "${GITHUB_OUTPUT}"
+            echo "CI を省きました: ${reason}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "reuse=false" >> "${GITHUB_OUTPUT}"
+            echo "CI を全部流します: ${reason:-判定に失敗した}" | tee -a "${GITHUB_STEP_SUMMARY}"
+          fi
+
+  # `secrets: inherit` は付けない（Amazon Q の指摘を検証して採用）。
+  # 呼び出し先の node-ci.yml は `secrets.*` を一切参照しておらず（実物を確認済み）、
+  # CIに必要な値は非シークレットの .github/ci.env から供給される。
+  # inherit を付けると使いもしないワークフローへ全シークレット（Turso のトークン等）が
+  # 渡るだけなので、最小権限のため外す。呼び出し先が将来シークレットを必要としたら、
+  # inherit ではなく `secrets:` マップで必要なものだけを明示的に渡すこと。
   ci:
+    needs: reuse-pr-result
+    # PR では reuse-pr-result が skipped になる。`!cancelled()` がないと ci も一緒に省かれる。
+    if: ${{ !cancelled() && needs.reuse-pr-result.outputs.reuse != 'true' }}
     uses: sinoda1114/ci-standard/.github/workflows/node-ci.yml@main
