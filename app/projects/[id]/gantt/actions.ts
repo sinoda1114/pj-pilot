@@ -7,10 +7,7 @@
  */
 
 import { revalidatePath } from "next/cache";
-import {
-  ActionInputError,
-  assertValidId,
-} from "../../../../lib/actions/input";
+import { ActionInputError, assertValidId } from "../../../../lib/actions/input";
 import { isValidDateOnly } from "../../../../lib/dates/date-only";
 import { requireLogin } from "../../../../lib/auth/authz";
 import { ForbiddenError, UnauthorizedError } from "../../../../lib/auth/errors";
@@ -31,8 +28,7 @@ import { MAX_UNDO_CHANGES } from "../../../../lib/scheduling/undo";
 import { recomputeAndPersistAncestorSummaries } from "../../../../lib/tasks/summary";
 
 export type PropagateActionResult =
-  | { ok: true; result: PropagateResult }
-  | { ok: false; message: string };
+  { ok: true; result: PropagateResult } | { ok: false; message: string };
 
 export type ActionResult = { ok: true } | { ok: false; message: string };
 
@@ -57,6 +53,10 @@ const PROPAGATE = {
   resizeStart: resizeTaskStart,
   resizeEnd: resizeTaskEnd,
 };
+
+function isValidDateChange({ startDate, endDate }: DateChange): boolean {
+  return isValidDateOnly(startDate) && isValidDateOnly(endDate);
+}
 
 /** クライアントから送り返された日付の組。値の妥当性は呼び出し側で確かめる。 */
 function parseDateChange(value: unknown): DateChange {
@@ -95,67 +95,81 @@ async function runPropagation(
       throw new ValidationError("連動指定が不正です");
     }
 
-    const project = await getActiveProject(db, projectId);
-    if (!project) {
-      throw new NotFoundError("プロジェクトが見つかりません");
-    }
+    // 読み取りから書き込みまでを1つのトランザクションにまとめる。分けると、計算の間に
+    // 保存された他の人の変更を、古い日付から計算した結果で上書きしてしまう。
+    const result = await db.transaction(async (tx) => {
+      const project = await getActiveProject(tx, projectId);
+      if (!project) {
+        throw new NotFoundError("プロジェクトが見つかりません");
+      }
 
-    const dbTasks = await listAllTasksByProject(db, projectId);
-    const target = dbTasks.find((t) => t.id === taskId);
-    if (!target || target.deletedAt) {
-      throw new NotFoundError("タスクが見つかりません");
-    }
+      const dbTasks = await listAllTasksByProject(tx, projectId);
+      const target = dbTasks.find((t) => t.id === taskId);
+      if (!target || target.deletedAt) {
+        throw new NotFoundError("タスクが見つかりません");
+      }
 
-    const dbDependencies = await listDependenciesByProject(db, projectId);
+      const dbDependencies = await listDependenciesByProject(tx, projectId);
 
-    const input = {
-      taskId,
-      deltaDays,
-      tasks: toScheduleTasks(dbTasks),
-      dependencies: toDependencies(dbDependencies),
-      dependencySyncEnabled: project.dependencySyncEnabled,
-      bypassSync,
-    };
+      const input = {
+        taskId,
+        deltaDays,
+        tasks: toScheduleTasks(dbTasks),
+        dependencies: toDependencies(dbDependencies),
+        dependencySyncEnabled: project.dependencySyncEnabled,
+        bypassSync,
+      };
 
-    const result = PROPAGATE[kind](input);
+      const result = PROPAGATE[kind](input);
 
-    // 「終了日 ≧ 開始日」は全 CRUD 経路が守っている不変条件（`lib/tasks/service.ts` の
-    // `assertValidDateRange`）。リサイズは片方の端だけを Δ シフトするため、大きく縮める
-    // 値を渡すと逆転した日付をそのまま書き込めてしまう（実測: -30 で
-    // 2026-08-10〜2026-07-13）。SVAR 側にバー幅の clamp があるため Gantt の UI からは
-    // 起こせないが、Server Action は直接呼べる公開エンドポイントなので、
-    // `deltaDays` の範囲チェックと同じ趣旨でここでも守る。
-    // 逆転データが入ると Gantt の描画と伝播計算が壊れ、フォームは「終了日は開始日以降」
-    // で弾くため UI からは直せなくなる。
-    // 判定は**操作対象のタスク1件だけ**を見る。
-    //
-    // 逆転を新たに作れるのはリサイズ（片方の端だけを Δ シフトする）の対象タスクに限られる。
-    // 後続タスクは start/end を同じ Δ だけずらすので区間の長さが変わらず、サマリーの
-    // 日付は子から導出した結果でしかない。
-    //
-    // 一方で `result.changes` 全体を見ると、旧バグ等で**既に**逆転している行の巻き添えで
-    // 正常な操作まで拒否されてしまう。実測で確認した2パターン:
-    //   - 逆転行へ伝播する無関係なタスクのドラッグが全拒否され、逆転行自身の移動も
-    //     拒否されるため Gantt から修復できなくなる（/code-review の指摘）
-    //   - 逆転した子を1件持つサマリーは、再集計の結果 `before` 正常 → `after` 逆転に
-    //     なる（実測: 2026-08-01〜08-20 → 2026-08-13〜07-16）。`/code-review` は
-    //     「サマリーは逆転しない」としていたが誤りで、Cursor Bugbot の指摘が正しかった
-    // 条件は2つとも必要:
-    //   - **操作対象1件だけ**を見る（サマリーや後続の巻き添えを避ける）
-    //   - その1件が**新たに**逆転した場合のみ弾く（`before` 正常 → `after` 逆転）
-    // 移動は start/end を同じ Δ だけずらす平行移動なので、既に逆転している行を動かしても
-    // 逆転を作りも直しもしない。`after` だけを見て弾くと、旧バグ由来の逆転行を Gantt 上で
-    // 動かすことすらできなくなる（Cursor Bugbot の指摘。再現を確認した）。
-    const targetChange = result.changes.find((change) => change.id === taskId);
-    const newlyInverted =
-      targetChange !== undefined &&
-      targetChange.before.endDate >= targetChange.before.startDate &&
-      targetChange.after.endDate < targetChange.after.startDate;
-    if (newlyInverted) {
-      throw new ValidationError("終了日は開始日以降である必要があります");
-    }
+      // 「終了日 ≧ 開始日」は全 CRUD 経路が守っている不変条件（`lib/tasks/service.ts` の
+      // `assertValidDateRange`）。リサイズは片方の端だけを Δ シフトするため、大きく縮める
+      // 値を渡すと逆転した日付をそのまま書き込めてしまう（実測: -30 で
+      // 2026-08-10〜2026-07-13）。SVAR 側にバー幅の clamp があるため Gantt の UI からは
+      // 起こせないが、Server Action は直接呼べる公開エンドポイントなので、
+      // `deltaDays` の範囲チェックと同じ趣旨でここでも守る。
+      // 逆転データが入ると Gantt の描画と伝播計算が壊れ、フォームは「終了日は開始日以降」
+      // で弾くため UI からは直せなくなる。
+      // 判定は**操作対象のタスク1件だけ**を見る。
+      //
+      // 逆転を新たに作れるのはリサイズ（片方の端だけを Δ シフトする）の対象タスクに限られる。
+      // 後続タスクは start/end を同じ Δ だけずらすので区間の長さが変わらず、サマリーの
+      // 日付は子から導出した結果でしかない。
+      //
+      // 一方で `result.changes` 全体を見ると、旧バグ等で**既に**逆転している行の巻き添えで
+      // 正常な操作まで拒否されてしまう。実測で確認した2パターン:
+      //   - 逆転行へ伝播する無関係なタスクのドラッグが全拒否され、逆転行自身の移動も
+      //     拒否されるため Gantt から修復できなくなる（/code-review の指摘）
+      //   - 逆転した子を1件持つサマリーは、再集計の結果 `before` 正常 → `after` 逆転に
+      //     なる（実測: 2026-08-01〜08-20 → 2026-08-13〜07-16）。`/code-review` は
+      //     「サマリーは逆転しない」としていたが誤りで、Cursor Bugbot の指摘が正しかった
+      // 条件は2つとも必要:
+      //   - **操作対象1件だけ**を見る（サマリーや後続の巻き添えを避ける）
+      //   - その1件が**新たに**逆転した場合のみ弾く（`before` 正常 → `after` 逆転）
+      // 移動は start/end を同じ Δ だけずらす平行移動なので、既に逆転している行を動かしても
+      // 逆転を作りも直しもしない。`after` だけを見て弾くと、旧バグ由来の逆転行を Gantt 上で
+      // 動かすことすらできなくなる（Cursor Bugbot の指摘。再現を確認した）。
+      const targetChange = result.changes.find((change) => change.id === taskId);
+      const newlyInverted =
+        targetChange !== undefined &&
+        targetChange.before.endDate >= targetChange.before.startDate &&
+        targetChange.after.endDate < targetChange.after.startDate;
+      if (newlyInverted) {
+        throw new ValidationError("終了日は開始日以降である必要があります");
+      }
 
-    await persistPropagateResult(db, result);
+      // 9999年より後や100年より前の日付は保存しても読み戻せず、以後そのタスクを編集できなくなる。
+      // 既に範囲外の行は、範囲内へ戻す操作を妨げないよう対象にしない。
+      const newlyOutOfRange = result.changes.some(
+        ({ before, after }) => isValidDateChange(before) && !isValidDateChange(after),
+      );
+      if (newlyOutOfRange) {
+        throw new ValidationError("移動後の日付が扱える範囲を超えます");
+      }
+
+      await persistPropagateResult(tx, result);
+      return result;
+    });
 
     revalidatePath(`/projects/${projectId}/gantt`);
     revalidatePath(`/projects/${projectId}/tasks`);
@@ -240,63 +254,65 @@ export async function undoDateChangesAction(
     }
     const uniqueChanges = [...normalized.values()];
 
-    const project = await getActiveProject(db, projectId);
-    if (!project) {
-      throw new NotFoundError("プロジェクトが見つかりません");
-    }
+    // 日付の確認から書き込みまでを1つのトランザクションにまとめる（runPropagation と同じ理由）。
+    await db.transaction(async (tx) => {
+      const project = await getActiveProject(tx, projectId);
+      if (!project) {
+        throw new NotFoundError("プロジェクトが見つかりません");
+      }
 
-    // `changes` はクライアントが保持していた値をそのまま送り返してくる。
-    // ここで `projectId` に属するタスクかどうかを検証しないと、ログイン済みの
-    // 誰もが任意の他プロジェクトのタスクIDを指定して日付を書き換えられてしまう
-    // （IDOR）。§4.4(c) の「素の db.select() を書かず lib/db/queries.ts を通す」
-    // 規約に沿って取得したタスク一覧と突き合わせる。
-    const dbTasks = await listAllTasksByProject(db, projectId);
+      // `changes` はクライアントが保持していた値をそのまま送り返してくる。
+      // ここで `projectId` に属するタスクかどうかを検証しないと、ログイン済みの
+      // 誰もが任意の他プロジェクトのタスクIDを指定して日付を書き換えられてしまう
+      // （IDOR）。§4.4(c) の「素の db.select() を書かず lib/db/queries.ts を通す」
+      // 規約に沿って取得したタスク一覧と突き合わせる。
+      const dbTasks = await listAllTasksByProject(tx, projectId);
 
-    // **先に**削除済みタスクを落とす。`listAllTasksByProject` は削除済みも返すため
-    // （伝播が「後続が削除済みか」を見るために必要）、絞らないとゴミ箱の中のタスクの
-    // 日付まで書き換わる。一方でドラッグ確定から「元に戻す」を押すまでの間に別の誰かが
-    // 1件削除しただけで payload 全体を弾くと、他の正常なタスクまで戻せなくなる。
-    //
-    // 検証より前に落とすのが要点。順序が逆だと、削除済みタスクのスナップショットが
-    // 旧バグ由来の逆転した日付を持っていた場合に payload 全体が弾かれ、「削除済みは
-    // 除外して残りは戻す」という意図が働かない（Cursor Bugbot の指摘。実測で確認）。
-    const deletedIds = new Set(dbTasks.filter((t) => t.deletedAt !== null).map((t) => t.id));
-    const applicable = uniqueChanges.filter((c) => !deletedIds.has(c.id));
+      // **先に**削除済みタスクを落とす。`listAllTasksByProject` は削除済みも返すため
+      // （伝播が「後続が削除済みか」を見るために必要）、絞らないとゴミ箱の中のタスクの
+      // 日付まで書き換わる。一方でドラッグ確定から「元に戻す」を押すまでの間に別の誰かが
+      // 1件削除しただけで payload 全体を弾くと、他の正常なタスクまで戻せなくなる。
+      //
+      // 検証より前に落とすのが要点。順序が逆だと、削除済みタスクのスナップショットが
+      // 旧バグ由来の逆転した日付を持っていた場合に payload 全体が弾かれ、「削除済みは
+      // 除外して残りは戻す」という意図が働かない（Cursor Bugbot の指摘。実測で確認）。
+      const deletedIds = new Set(dbTasks.filter((t) => t.deletedAt !== null).map((t) => t.id));
+      const applicable = uniqueChanges.filter((c) => !deletedIds.has(c.id));
 
-    // 残った分を検証する。他プロジェクトの ID・壊れた日付・逆転した日付が1つでもあれば
-    // 全体を拒否する（正規の Undo payload には現れない＝改竄とみなす）。
-    // 終了日 ≧ 開始日 は全経路で守っている不変条件（`lib/tasks/service.ts` の
-    // `assertValidDateRange`）。ここだけ抜けていると逆転した日付を注入され、Gantt の
-    // 描画と伝播計算が壊れたうえ、フォームが弾くので UI からは直せなくなる。
-    const tasksById = new Map(dbTasks.map((t) => [t.id, t]));
-    const isInvalid = applicable.some(
-      ({ id, before }) =>
-        !tasksById.has(id) ||
-        !isValidDateOnly(before.startDate) ||
-        !isValidDateOnly(before.endDate) ||
-        before.endDate < before.startDate,
-    );
-    if (isInvalid) {
-      throw new ValidationError("元に戻す内容が不正です");
-    }
+      // 残った分を検証する。他プロジェクトの ID・壊れた日付・逆転した日付が1つでもあれば
+      // 全体を拒否する（正規の Undo payload には現れない＝改竄とみなす）。
+      // 終了日 ≧ 開始日 は全経路で守っている不変条件（`lib/tasks/service.ts` の
+      // `assertValidDateRange`）。ここだけ抜けていると逆転した日付を注入され、Gantt の
+      // 描画と伝播計算が壊れたうえ、フォームが弾くので UI からは直せなくなる。
+      const tasksById = new Map(dbTasks.map((t) => [t.id, t]));
+      const isInvalid = applicable.some(
+        ({ id, before }) =>
+          !tasksById.has(id) || !isValidDateChange(before) || before.endDate < before.startDate,
+      );
+      if (isInvalid) {
+        throw new ValidationError("元に戻す内容が不正です");
+      }
 
-    const changedSince = applicable.some(({ id, after }) => {
-      const current = tasksById.get(id);
-      return current?.startDate !== after.startDate || current?.endDate !== after.endDate;
+      const changedSince = applicable.some(({ id, after }) => {
+        const current = tasksById.get(id);
+        return current?.startDate !== after.startDate || current?.endDate !== after.endDate;
+      });
+      if (changedSince) {
+        throw new ValidationError("移動の後に日付が変更されたタスクがあるため、元に戻せません");
+      }
+
+      await persistPropagateResult(tx, {
+        changes: applicable.map(({ id, before, after }) => ({ id, before: after, after: before })),
+        skipped: [],
+        summaryUpdates: [],
+      });
+
+      await recomputeAndPersistAncestorSummaries(
+        tx,
+        projectId,
+        applicable.map(({ id }) => id),
+      );
     });
-    if (changedSince) {
-      throw new ValidationError("移動の後に日付が変更されたタスクがあるため、元に戻せません");
-    }
-
-    await persistPropagateResult(db, {
-      changes: applicable.map(({ id, before, after }) => ({ id, before: after, after: before })),
-      skipped: [],
-      summaryUpdates: [],
-    });
-
-    for (const change of applicable) {
-      await recomputeAndPersistAncestorSummaries(db, change.id);
-    }
 
     revalidatePath(`/projects/${projectId}/gantt`);
     revalidatePath(`/projects/${projectId}/tasks`);
@@ -308,8 +324,7 @@ export async function undoDateChangesAction(
 }
 
 export type CreateDependencyActionResult =
-  | { ok: true; dependencyId: string }
-  | { ok: false; message: string };
+  { ok: true; dependencyId: string } | { ok: false; message: string };
 
 /** Gantt上での依存作成（FS固定、決定は`lib/dependencies/service.ts`側で検証済み）。 */
 export async function createDependencyAction(

@@ -4,11 +4,23 @@
  * この層に分離する。
  */
 
-import { and, eq, isNull } from "drizzle-orm";
-import type { LibSQLDatabase } from "drizzle-orm/libsql";
+import { and, isNull, sql, type SQL } from "drizzle-orm";
+import type { Db } from "../db/queries";
 import { tasks } from "../db/schema";
-import type * as schema from "../db/schema";
 import type { PropagateResult } from "./types";
+
+/**
+ * `rows` を1つのパラメータで渡し、id が一致する行をまとめて更新するための材料。
+ * 件数によらず UPDATE は1文で済む。DB が遠いほど往復の回数が効くため。
+ */
+function jsonRows<T extends { id: string }>(rows: T[]) {
+  return {
+    from: sql`json_each(${JSON.stringify(rows)}) as "row"`,
+    matches: sql`${tasks.id} = "row"."value" ->> 'id'`,
+    column: (key: Exclude<keyof T, "id"> & string): SQL =>
+      sql`"row"."value" ->> ${sql.raw(`'${key}'`)}`,
+  };
+}
 
 /**
  * 書き込みは常に「生存しているタスク」に限る。
@@ -19,27 +31,28 @@ import type { PropagateResult } from "./types";
  * 生存チェックが無かったときは、この UPDATE を通ってゴミ箱の中の行の日付が
  * 書き換わっていた（監査で実測）。
  */
-export async function persistPropagateResult(
-  db: LibSQLDatabase<typeof schema>,
-  result: PropagateResult,
-): Promise<void> {
+export async function persistPropagateResult(db: Db, result: PropagateResult): Promise<void> {
   await db.transaction(async (tx) => {
-    for (const change of result.changes) {
+    if (result.changes.length > 0) {
+      const rows = jsonRows(result.changes.map(({ id, after }) => ({ id, ...after })));
       await tx
         .update(tasks)
-        .set({ startDate: change.after.startDate, endDate: change.after.endDate })
-        .where(and(eq(tasks.id, change.id), isNull(tasks.deletedAt)));
+        .set({ startDate: rows.column("startDate"), endDate: rows.column("endDate") })
+        .from(rows.from)
+        .where(and(rows.matches, isNull(tasks.deletedAt)));
     }
 
-    for (const summary of result.summaryUpdates) {
+    if (result.summaryUpdates.length > 0) {
+      const rows = jsonRows(result.summaryUpdates);
       await tx
         .update(tasks)
         .set({
-          progress: summary.progress,
-          estimatedHours: summary.estimatedHours,
-          actualHours: summary.actualHours,
+          progress: rows.column("progress"),
+          estimatedHours: rows.column("estimatedHours"),
+          actualHours: rows.column("actualHours"),
         })
-        .where(and(eq(tasks.id, summary.id), isNull(tasks.deletedAt)));
+        .from(rows.from)
+        .where(and(rows.matches, isNull(tasks.deletedAt)));
     }
   });
 }

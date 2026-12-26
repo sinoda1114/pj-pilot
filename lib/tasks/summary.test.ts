@@ -71,7 +71,7 @@ describe("tasks/summary", () => {
       actualHours: 0,
     });
 
-    await recomputeAndPersistAncestorSummaries(handle.db, childA.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [childA.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
     // 工数は単純合計: 10 + 30 = 40, 12 + 0 = 12
@@ -98,7 +98,7 @@ describe("tasks/summary", () => {
       actualHours: null,
     });
 
-    await recomputeAndPersistAncestorSummaries(handle.db, childA.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [childA.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
     // 見積が無い子同士は均等重みなので単純平均: (100 + 0) / 2 = 50
@@ -124,7 +124,7 @@ describe("tasks/summary", () => {
       actualHours: null,
     });
 
-    await recomputeAndPersistAncestorSummaries(handle.db, childA.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [childA.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
     // 工数合計: 9 + 0 = 9, 5 + 0 = 5
@@ -157,7 +157,7 @@ describe("tasks/summary", () => {
       actualHours: 6,
     });
 
-    await recomputeAndPersistAncestorSummaries(handle.db, child.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [child.id]);
 
     const updatedParent = await getTaskById(handle.db, parent.id);
     // 親の直接の子は child のみ: そのままコピーされる
@@ -190,7 +190,7 @@ describe("tasks/summary", () => {
       actualHours: 10,
     });
 
-    await recomputeAndPersistAncestorSummaries(handle.db, child.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [child.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
     expect(updated?.progress).toBe(10);
@@ -214,7 +214,7 @@ describe("tasks/summary", () => {
       actualHours: 10,
     });
 
-    await recomputeAndPersistAncestorSummaries(handle.db, child.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [child.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
     expect(updated?.progress).toBe(5);
@@ -239,7 +239,7 @@ describe("tasks/summary", () => {
       actualHours: 10,
     });
 
-    await recomputeAndPersistAncestorSummaries(handle.db, child.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [child.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
     expect(updated?.progress).toBe(33);
@@ -268,7 +268,7 @@ describe("tasks/summary", () => {
       .set({ deletedAt: new Date() })
       .where(eq(tasks.id, deletedChild.id));
 
-    await recomputeAndPersistAncestorSummaries(handle.db, child.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [child.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
     // 削除済みの子（見積1000等）が混ざっていれば数値が大きく外れるはずだが、
@@ -295,7 +295,7 @@ describe("tasks/summary", () => {
     });
     await handle.db.update(tasks).set({ deletedAt: new Date() }).where(eq(tasks.id, child.id));
 
-    await recomputeAndPersistAncestorSummaries(handle.db, child.id);
+    await recomputeAndPersistAncestorSummaries(handle.db, projectId, [child.id]);
 
     const updated = await getTaskById(handle.db, parent.id);
     expect(updated?.progress).toBe(77);
@@ -310,52 +310,65 @@ describe("tasks/summary", () => {
     // 本来 CHECK 制約では防げない多段循環（A→B→A）を直接 SQL で作る。
     await handle.db.update(tasks).set({ parentId: b.id }).where(eq(tasks.id, a.id));
 
-    await expect(recomputeAndPersistAncestorSummaries(handle.db, c.id)).resolves.toBeUndefined();
+    await expect(
+      recomputeAndPersistAncestorSummaries(handle.db, projectId, [c.id]),
+    ).resolves.toBeUndefined();
   });
 
   it("存在しないタスク ID を渡しても例外を投げずに何もしない", async () => {
     await expect(
-      recomputeAndPersistAncestorSummaries(handle.db, "nonexistent"),
+      recomputeAndPersistAncestorSummaries(handle.db, projectId, ["nonexistent"]),
     ).resolves.toBeUndefined();
   });
 
-  it("propagate.ts の集計関数（aggregateSummaryValues）と同じ数式であることの裏付け: " +
-    "lib/scheduling/propagate.test.ts T-16 と同一の入力から同一の結果が得られる", async () => {
-    // lib/scheduling/propagate.test.ts の T-16 と全く同じ数値を用意する。
-    const parent = await insertTask({ title: "P", type: "summary" });
-    const childA = await insertTask({
-      title: "A",
-      parentId: parent.id,
-      progress: 100,
-      estimatedHours: 10,
-      actualHours: 12,
-    });
-    const childB = await insertTask({
-      title: "B",
-      parentId: parent.id,
-      progress: 0,
-      estimatedHours: 30,
-      actualHours: 0,
-    });
+  it(
+    "propagate.ts の集計関数（aggregateSummaryValues）と同じ数式であることの裏付け: " +
+      "lib/scheduling/propagate.test.ts T-16 と同一の入力から同一の結果が得られる",
+    async () => {
+      // lib/scheduling/propagate.test.ts の T-16 と全く同じ数値を用意する。
+      const parent = await insertTask({ title: "P", type: "summary" });
+      const childA = await insertTask({
+        title: "A",
+        parentId: parent.id,
+        progress: 100,
+        estimatedHours: 10,
+        actualHours: 12,
+      });
+      const childB = await insertTask({
+        title: "B",
+        parentId: parent.id,
+        progress: 0,
+        estimatedHours: 30,
+        actualHours: 0,
+      });
 
-    await recomputeAndPersistAncestorSummaries(handle.db, childB.id);
-    const persisted = await getTaskById(handle.db, parent.id);
+      await recomputeAndPersistAncestorSummaries(handle.db, projectId, [childB.id]);
+      const persisted = await getTaskById(handle.db, parent.id);
 
-    // 同じ子データを propagate.ts の純粋関数に直接渡した結果と一致するはず
-    // （同じ関数を呼んでいるので当然一致するが、DB 経由の変換層が数値を
-    // 壊していないことの回帰確認として比較する）。
-    const direct = aggregateSummaryValues([
-      { progress: childA.progress, estimatedHours: childA.estimatedHours, actualHours: childA.actualHours },
-      { progress: childB.progress, estimatedHours: childB.estimatedHours, actualHours: childB.actualHours },
-    ]);
+      // 同じ子データを propagate.ts の純粋関数に直接渡した結果と一致するはず
+      // （同じ関数を呼んでいるので当然一致するが、DB 経由の変換層が数値を
+      // 壊していないことの回帰確認として比較する）。
+      const direct = aggregateSummaryValues([
+        {
+          progress: childA.progress,
+          estimatedHours: childA.estimatedHours,
+          actualHours: childA.actualHours,
+        },
+        {
+          progress: childB.progress,
+          estimatedHours: childB.estimatedHours,
+          actualHours: childB.actualHours,
+        },
+      ]);
 
-    expect(persisted?.progress).toBe(direct.progress);
-    expect(persisted?.estimatedHours).toBe(direct.estimatedHours);
-    expect(persisted?.actualHours).toBe(direct.actualHours);
+      expect(persisted?.progress).toBe(direct.progress);
+      expect(persisted?.estimatedHours).toBe(direct.estimatedHours);
+      expect(persisted?.actualHours).toBe(direct.actualHours);
 
-    // propagate.test.ts T-16 が期待する具体的な数値とも一致することを確認する
-    expect(persisted?.estimatedHours).toBe(40);
-    expect(persisted?.actualHours).toBe(12);
-    expect(persisted?.progress).toBe(25);
-  });
+      // propagate.test.ts T-16 が期待する具体的な数値とも一致することを確認する
+      expect(persisted?.estimatedHours).toBe(40);
+      expect(persisted?.actualHours).toBe(12);
+      expect(persisted?.progress).toBe(25);
+    },
+  );
 });
