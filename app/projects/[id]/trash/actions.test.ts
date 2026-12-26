@@ -101,7 +101,10 @@ describe("app/projects/[id]/trash/actions", () => {
   });
 
   it("削除済みのプロジェクトのタスクは復元しない", async () => {
-    await handle.db.update(projects).set({ deletedAt: new Date() });
+    await handle.db
+      .update(projects)
+      .set({ deletedAt: new Date() })
+      .where(eq(projects.id, projectId));
 
     expect(await restoreTaskAction(projectId, taskId)).toMatchObject({ ok: false });
     expect(await isInTrash(taskId)).toBe(true);

@@ -9,7 +9,6 @@ export function jsonRows<T extends { id: string }>(rows: T[]) {
   return {
     from: sql`json_each(${JSON.stringify(rows)}) as "row"`,
     matches: sql`${tasks.id} = "row"."value" ->> 'id'`,
-    column: (key: Exclude<keyof T, "id"> & string): SQL =>
-      sql`"row"."value" ->> ${sql.raw(`'${key}'`)}`,
+    column: (key: Exclude<keyof T, "id"> & string): SQL => sql`"row"."value" ->> ${key}`,
   };
 }
