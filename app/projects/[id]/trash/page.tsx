@@ -30,6 +30,7 @@ export default async function TrashPage({ params }: { params: Promise<{ id: stri
     title: task.title,
     priority: task.priority,
     status: task.status,
+    deletedAt: task.deletedAt?.getTime() ?? 0,
     deletedAtLabel: formatDateTimeJst(task.deletedAt),
   }));
 

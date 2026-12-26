@@ -26,27 +26,33 @@ export interface TrashTaskRow {
   title: string;
   priority: Priority;
   status: Status;
+  /** 削除のたびに変わる値。復元後に再び削除された行を、復元済みの行と区別するために使う。 */
+  deletedAt: number;
   /** 表示用に整形済みの文字列（page.tsx 側でフォーマットして渡す）。 */
   deletedAtLabel: string;
+}
+
+function deletionKey(row: TrashTaskRow): string {
+  return `${row.id}:${row.deletedAt}`;
 }
 
 export function TrashTable({ projectId, rows }: { projectId: string; rows: TrashTaskRow[] }) {
   const [pendingId, setPendingId] = useState<string | null>(null);
   // Server Action の revalidatePath によりサーバから最新の一覧が再取得されるが、
-  // それを待たずに即座に一覧から消すため、復元済みIDをここでも保持する
+  // それを待たずに即座に一覧から消すため、復元済みの行をここでも保持する
   // （e2e で「復元ボタンで一覧から消える」ことを待ち時間なしに検証できるようにするため）。
-  const [restoredIds, setRestoredIds] = useState<Set<string>>(new Set());
+  const [restoredKeys, setRestoredKeys] = useState<Set<string>>(new Set());
   const [isPending, startTransition] = useTransition();
 
-  const visibleRows = rows.filter((row) => !restoredIds.has(row.id));
+  const visibleRows = rows.filter((row) => !restoredKeys.has(deletionKey(row)));
 
-  function handleRestore(taskId: string) {
-    setPendingId(taskId);
+  function handleRestore(row: TrashTaskRow) {
+    setPendingId(row.id);
     startTransition(async () => {
       try {
-        const result = await callAction(() => restoreTaskAction(projectId, taskId));
+        const result = await callAction(() => restoreTaskAction(projectId, row.id));
         if (result.ok) {
-          setRestoredIds((prev) => new Set(prev).add(taskId));
+          setRestoredKeys((prev) => new Set(prev).add(deletionKey(row)));
           notifications.show({ color: "green", message: "タスクを復元しました" });
         } else {
           notifications.show({
@@ -83,7 +89,7 @@ export function TrashTable({ projectId, rows }: { projectId: string; rows: Trash
           size="xs"
           variant="light"
           loading={isPending && pendingId === record.id}
-          onClick={() => handleRestore(record.id)}
+          onClick={() => handleRestore(record)}
         >
           復元
         </Button>
