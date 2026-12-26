@@ -78,6 +78,14 @@ test.beforeAll(async () => {
     priority: "urgent",
     progress: 50,
   });
+  // Excel で数式として実行されうるタイトル
+  await createTask(handle.db, { userId: session.userId }, projectId, {
+    title: "=1+1",
+    startDate: "2026-08-03",
+    endDate: "2026-08-07",
+    status: "todo",
+    priority: "low",
+  });
   // 期限を大きく過ぎた未完了タスク（ダッシュボードの期限超過一覧に出る）
   await createTask(handle.db, { userId: session.userId }, projectId, {
     title: overdueTaskTitle,
@@ -125,6 +133,8 @@ test("タスク一覧の CSV に日本語ラベルと BOM が入り、RFC 4180 �
 
   // カンマ・ダブルクォートを含むタイトルは囲みとダブルクォートの二重化が行われること
   expect(content).toContain('"CSV""引用"",カンマ入り",対応中,緊急,,2026-08-02,2026-08-06,50');
+
+  expect(content).toContain("\r\n'=1+1,未着手,");
 });
 
 test("フィルターを適用すると、表示されている行だけが CSV に出る", async ({ page }) => {
