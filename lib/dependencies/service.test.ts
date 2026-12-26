@@ -136,8 +136,6 @@ describe("dependencies/service", () => {
     });
 
     it("他プロジェクトのタスクを後続にすると ValidationError を投げる", async () => {
-      // 先行タスク側（既存テスト）と後続タスク側は別々の分岐。片方だけ検証していると、
-      // 後続側のチェックを消しても気づけずプロジェクトをまたいだ依存が作れてしまう。
       const [otherProject] = await handle.db.insert(projects).values({ name: "他PJ" }).returning();
       if (!otherProject) {
         throw new Error("Failed to create other project");
@@ -181,7 +179,6 @@ describe("dependencies/service", () => {
       await createDependency(handle.db, SESSION, projectId, a.id, b.id);
       await createDependency(handle.db, SESSION, projectId, b.id, c.id);
 
-      // A→B→C が既にある状態で C→A を足すと循環になる
       await expect(createDependency(handle.db, SESSION, projectId, c.id, a.id)).rejects.toThrow(
         ValidationError,
       );
@@ -216,7 +213,6 @@ describe("dependencies/service", () => {
 
       const fulfilled = results.filter((r) => r.status === "fulfilled");
       const rejected = results.filter((r) => r.status === "rejected");
-      // どちらか一方だけが成功し、もう一方は循環参照として拒否されるはず。
       expect(fulfilled).toHaveLength(1);
       expect(rejected).toHaveLength(1);
 

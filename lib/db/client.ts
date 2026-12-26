@@ -1,30 +1,12 @@
 /**
- * DB 接続層（M1 #8）。
+ * DB 接続層。本番は Turso への HTTP 接続、ローカル開発とテストはファイル DB を使う。
  *
- * 本番（Vercel serverless）は Turso への HTTP 接続、ローカル開発・テストは
- * ファイル DB を使う。`@libsql/client` はどちらも同じ API で扱えるため、
- * 接続文字列（`TURSO_DATABASE_URL`）の有無だけで切り替える。
+ * 外部キー制約は当てにしない（決定 D-06/R-7）。Turso の HTTP 接続では
+ * `PRAGMA foreign_keys = ON` を接続ごとに保証できない。
  *
- * 重要: 外部キー制約はここでは当てにしない（決定 D-06/R-7）。
- * Turso の HTTP 接続は接続ごとに `PRAGMA foreign_keys = ON` を担保できないため、
- * 本番では PRAGMA を投げても効果を保証しない。
- *
- * 一方 `@libsql/client` のローカルドライバは **PRAGMA を投げなくても既定で
- * `foreign_keys = 1`** になる（実測で確認）。つまりローカル/テストは黙って FK が
- * 効いた状態で走る。この差のせいで、**同じバグがローカルでは例外、本番では無言の
- * 孤児**という形で現れる。「テストでは FK が切れているから本番相当」という判断は
- * 誤りなので、本番相当を検証したいテストでは `PRAGMA foreign_keys = OFF` を
- * 明示すること（`lib/tasks/purge.test.ts` の孤児検証がその例）。
- *
- * このモジュールは現時点でテストからしか呼ばれていない（M2 以降で Server Actions
- * から使われ始める）。そのため、まだ実際の呼び出しパターンが無い次の2点は
- * 意図的に実装していない（実装先取りによる過剰な抽象化を避けるため）。
- * アプリコードから使い始める際に、実際のパターンに合わせて対応する。
- *
- *  - 接続のシングルトン化（Next.js の HMR / Server Action からの呼び出しで
- *    接続が積み上がらないよう、`globalThis` へのキャッシュ等を検討する）
- *  - ローカル開発サーバ起動時に `enableForeignKeysForLocalDev` を自動で
- *    呼ぶ導線（現状はテストの `beforeEach` からのみ呼ばれている）
+ * 一方 `@libsql/client` のローカルドライバは既定で `foreign_keys = 1` になる。そのため
+ * 同じバグが、ローカルでは例外、本番では無言の孤児として現れる。本番相当を検証するテストでは
+ * `PRAGMA foreign_keys = OFF` を明示すること（`lib/tasks/purge.test.ts` の孤児検証がその例）。
  */
 
 import { createClient, type Client } from "@libsql/client";
@@ -39,23 +21,13 @@ export interface DbHandle {
 /**
  * ローカルのファイル DB に対する busy timeout（ミリ秒）。
  *
- * SQLite の既定は 0、つまり他の接続がロックを持っていると**待たずに即座に**
- * `SQLITE_BUSY: database is locked` で失敗する。ローカル開発と E2E では
- * 同じ `file:local.db` に複数プロセスが書き込むため、これが非決定的な
- * CI 失敗（flaky）の原因になっていた。
+ * SQLite の既定は 0 で、他の接続がロックを持っていると即座に `SQLITE_BUSY` で失敗する。
+ * E2E では Playwright と Next.js サーバーの2つのプロセスが同じ `file:local.db` に書き込むため、
+ * CI が不安定になる（`workers: 1` はプロセス間の競合には効かない）。
  *
- *   - Playwright のテストプロセス: `e2e/helpers/auth.ts` がユーザーを作成する
- *   - Next.js サーバープロセス（`webServer`）: Server Actions が書き込む
+ * 長すぎるとデッドロックの発見が遅れるので、Playwright の各アクションのタイムアウトより短くする。
  *
- * `playwright.config.ts` の `workers: 1` / `fullyParallel: false` はスペック間の
- * 並列を止めるだけで、**プロセス間**の競合には効かない。実際に PR #34 の CI
- * （Markdown 1ファイルの追加のみ）で e2e が2件落ちている。
- *
- * 値の根拠: ロック保持側の1トランザクションは数十〜数百ms で終わるため、
- * 5秒あれば十分に吸収できる。長すぎると本当のデッドロックの発見が遅れるので、
- * Playwright の各アクションのタイムアウトより短い範囲に収める。
- *
- * ⚠️ **同一プロセス内の競合には効かない**（`createDb` の `busyTimeoutMs` 参照）。
+ * ⚠️ 同一プロセス内の競合には効かない（`createDb` の `busyTimeoutMs` 参照）。
  */
 export const LOCAL_BUSY_TIMEOUT_MS = 5000;
 
@@ -121,10 +93,7 @@ export function createDb(
 }
 
 /**
- * ローカル/テスト環境で外部キー制約を明示的に有効化する。
- *
- * ローカルドライバは既定で有効なので、これは「有効であることを明示する」ための
- * 関数であって、呼ばないと無効になるわけではない（ファイル冒頭の注記を参照）。
+ * ローカルドライバでは既定で有効なので、有効であることを明示するだけの関数。
  * 本番の Turso HTTP 接続では効果が保証されないため呼び出さない。
  */
 export async function enableForeignKeysForLocalDev(client: Client): Promise<void> {

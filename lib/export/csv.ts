@@ -1,16 +1,6 @@
 /**
- * CSV 生成の純粋関数層。
- *
- * 「行の配列 + 列定義 → CSV 文字列」だけを担う。DB・React・DOM のいずれにも依存させない。
- * これは意図的な制約で、こうしておけばタスク一覧とダッシュボードという性質の違う
- * 2 画面から同じ関数を呼べるうえ、node 環境の vitest で表形式のテストを素直に書ける。
- * Blob 生成やダウンロードのトリガーといったブラウザ固有の副作用は、この層ではなく
- * 呼び出し側（クライアントコンポーネント）に置く。
- *
+ * CSV 生成の純粋関数。DB・React・DOM に依存させず、ダウンロードは呼び出し側に置く。
  * 書式は RFC 4180 に従う。
- * - フィールドにカンマ・ダブルクォート・CR・LF のいずれかを含む場合はダブルクォートで囲み、
- *   内側のダブルクォートは 2 つ重ねる。
- * - 行区切りは CRLF。
  */
 
 /**
@@ -29,15 +19,8 @@ export const UTF8_BOM = "\uFEFF";
 const FIELD_SEPARATOR = ",";
 const ROW_SEPARATOR = "\r\n";
 
-/** エスケープが必要になる文字（カンマ / ダブルクォート / CR / LF）。 */
 const NEEDS_QUOTING_PATTERN = /[",\r\n]/;
 
-/**
- * 1 列の定義。ヘッダー名と、行から値を取り出す関数の組。
- *
- * `value` の戻り値に `null | undefined` を許すのは、DB のカラムが nullable
- * （`endDate` など）でも呼び出し側で `?? ""` を書かずに済ませるため。
- */
 export interface CsvColumn<TRow> {
   header: string;
   value: (row: TRow) => string | number | null | undefined;
@@ -51,7 +34,6 @@ function escapeField(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
 }
 
-/** null / undefined は空文字に、数値は 10 進表記の文字列にそろえる。 */
 function stringifyValue(value: string | number | null | undefined): string {
   if (value === null || value === undefined) {
     return "";
@@ -98,13 +80,6 @@ export function toExcelCsv<TRow>(
   return `${UTF8_BOM}${toCsv(rows, safeColumns)}`;
 }
 
-/**
- * `tasks-2026-08-08.csv` の形式でファイル名を組み立てる。
- *
- * `dateOnly` は 'YYYY-MM-DD'。呼び出し側は `todayInTimeZone("Asia/Tokyo")` の値を渡す。
- * Vercel のサーバーは UTC で動くため、素朴に日付を取ると JST の 0:00〜9:00 の間だけ
- * ファイル名が 1 日前になる（決定 P2-08 と同じ理由）。
- */
 export function buildCsvFileName(prefix: string, dateOnly: string): string {
   return `${prefix}-${dateOnly}.csv`;
 }

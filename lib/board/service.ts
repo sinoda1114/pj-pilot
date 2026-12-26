@@ -1,11 +1,6 @@
 /**
- * カンバンボードのビジネスロジック（Phase 2 §5.3 / M8 #40）。
- *
- * 並び替えの計算そのものは `lib/board/order.ts`（純粋関数）に置いてあり、
- * ここは「取得 → 純粋関数を適用 → 永続化」の層に徹する。数式を再実装しない。
- *
- * 決定 D-15 のとおり、タスクの編集は全ログインユーザーに開いているため
- * owner チェックは行わない（`lib/tasks/service.ts` と同じ）。
+ * タスクの編集は全ログインユーザーに開いているため、owner は確かめない（決定 D-15）。
+ * 並び替えの計算は `lib/board/order.ts` に置き、ここでは再実装しない。
  */
 
 import { and, eq, isNull, type InferSelectModel } from "drizzle-orm";
@@ -18,24 +13,12 @@ import type * as schema from "../db/schema";
 import { NotFoundError, ValidationError } from "../errors";
 import { moveAcrossColumns, reorderWithinColumn } from "./order";
 
-/** スキーマが定めるタスクのステータス。カンバンの列定義がこれと一致することを型で保証する。 */
 type TaskStatus = InferSelectModel<typeof tasks>["status"];
 
-/** カンバンの列。既存の `tasks.status` をそのまま使う（決定 P2-01）。左から並ぶ順。 */
 export const BOARD_STATUSES = ["todo", "in_progress", "review", "done"] as const;
 export type BoardStatus = (typeof BOARD_STATUSES)[number];
 
-/**
- * 列の左からの位置。`Record<スキーマの status, number>` にしてあるため、
- * `tasks.status` の enum に値が増えたら**ここがコンパイルエラーになり**、
- * 列の追加漏れにビルド時点で気付ける。
- *
- * 実行時に「不正な status なら null」と握りつぶす形は採らない。`tasks.status` は
- * Drizzle 側で 4 つのリテラル union に絞られており（`"bogus"` を代入すると型エラーに
- * なることを確認済み）、DB にも `tasks_status_check` の CHECK 制約がある。
- * 二重に守られている値を実行時に再チェックしても、将来 enum が増えたときに
- * 「静かに列から消える」だけで、むしろ発見が遅れる。
- */
+/** `tasks.status` の enum に値が増えたらここがコンパイルエラーになり、列の追加漏れに気付ける。 */
 export const BOARD_COLUMN_ORDER: Record<TaskStatus, number> = {
   todo: 0,
   in_progress: 1,
@@ -109,7 +92,6 @@ export async function moveTaskOnBoard(
     const boardTasks = await listActiveBoardTasksByProject(tx, projectId);
     const idsIn = (status: string) =>
       boardTasks.filter((row) => row.status === status).map((row) => row.id);
-    // 「実際に変化した行だけ UPDATE する」判定に使う現在値のスナップショット。
     const current = new Map<string, CurrentRow>(
       boardTasks.map((row) => [row.id, { boardOrder: row.boardOrder, status: row.status }]),
     );
@@ -155,26 +137,14 @@ async function findBoardTask(tx: Db, projectId: string, taskId: string) {
   return task;
 }
 
-/** `persistColumnOrder` が「この行は書き換えが要るか」を判断するための現在値。 */
 type CurrentRow = { boardOrder: number; status: string };
 
 /**
- * 列の並びを永続化する。`after` の**添字がそのまま新しい `board_order`** になる
- * （完全リインデックス方式。決定 P2-05）。
+ * `after` の添字をそのまま新しい `board_order` にする（完全リインデックス方式。決定 P2-05）。
  *
- * 書き換えの要否は **DB に入っている実際の `board_order` / `status` と突き合わせて**
- * 判断する。同じ値の UPDATE を避けて `updated_at` が無駄に進まないようにするためだが、
- * 「並び順の配列と添字を比べる」方式にしてはいけない。それは
- * **DB が既に 0..n-1 に正規化されている**ことを暗黙の前提にしており、次のように
- * 前提が崩れるとリインデックスが中途半端に終わって並びが壊れるため（Issue #55）。
- *
- *   - `createTask` は `board_order` を採番しないので、画面から作ったタスクは全て 0
- *   - 削除しても残りの列は詰め直されず、復元時にも再計算されない（重複・欠番）
- *   - Drawer でステータスを変えると、移動元列での値をそのまま移動先へ持ち込む
- *
- * 実測では、全て 0 の列で2番目の位置へドラッグすると、画面は `B,C,A,D` を見せるのに
- * 保存後は `B,A,D,C` になり、掴んだカードが列の末尾へ飛んでいた。
- * 現在値と比較する方式なら、そうした壊れた状態も次の操作で 0..n-1 に自己修復する。
+ * 書き換えの要否は、DB に入っている実際の値と突き合わせて判断する。削除や復元、Drawer からの
+ * ステータス変更で重複や欠番ができるため、0..n-1 に正規化済みとみなして配列の添字だけを比べると、
+ * 並びが中途半端に保存されて壊れる（Issue #55）。
  */
 async function persistColumnOrder(
   tx: Db,

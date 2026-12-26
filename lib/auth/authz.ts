@@ -15,10 +15,6 @@ import { projectMembers } from "../db/schema";
 import { ForbiddenError, UnauthorizedError } from "./errors";
 import type { AuthSession } from "./types";
 
-/**
- * ログイン済みであることを確認する。`session` は呼び出し側が
- * （将来的には Better Auth のセッション取得結果から）渡す。
- */
 export function requireLogin(session: AuthSession | null): AuthSession {
   if (!session) {
     throw new UnauthorizedError();
@@ -28,11 +24,9 @@ export function requireLogin(session: AuthSession | null): AuthSession {
 
 /**
  * 指定した PJ の role='owner' メンバーであることを確認する。
- * メンバーでない、または role が 'owner' でなければ ForbiddenError を投げる。
  *
- * `projects.deletedAt`（論理削除）は見ない。削除済み PJ に対する復元・完全削除等の
- * 操作を owner に許すかどうかは呼び出し側（該当 Server Action）の責務とする
- * （Devin レビュー指摘。M2 以降、実際の呼び出し箇所ができた時点で判断する）。
+ * `projects.deletedAt`（論理削除）は見ない。削除済み PJ への操作を許すかどうかは
+ * 呼び出し側の責務とする。
  */
 export async function requireProjectOwner(
   // `db.transaction` の `tx` からも呼べるよう、`LibSQLDatabase` ではなく共通の基底型で

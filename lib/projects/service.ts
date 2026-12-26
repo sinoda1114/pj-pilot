@@ -1,12 +1,3 @@
-/**
- * プロジェクト CRUD のビジネスロジック（M2 #13）。
- *
- * Next.js の 'use server' 境界（実際のセッション取得）とは意図的に分離してある。
- * 認証実装（Better Auth）待ちのため、session は呼び出し側が用意して渡す設計にした
- * （lib/auth/authz.ts と同じ方針）。将来、実際の Server Action から
- * `requireLogin(await getSession())` の結果をそのままここへ渡す形で接続する想定。
- */
-
 import { and, eq, isNotNull } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { requireLogin, requireProjectOwner } from "../auth/authz";
@@ -83,11 +74,8 @@ export async function updateProject(
     throw new NotFoundError("プロジェクトが見つかりません");
   }
 
-  // input をそのまま .set() に渡さず、許可したキーだけを明示的に拾う。
-  // UpdateProjectInput はコンパイル時の型でしかなく、将来 Server Action が
-  // ランタイム検証（zod等）を省略して生の入力をそのまま渡した場合、
-  // 型に無い deletedAt / createdAt 等を紛れ込ませて上書きされる
-  // マスアサインメントを防ぐため（セキュリティレビュー指摘）。
+  // input をそのまま .set() に渡さず、許可したキーだけを拾う。型は実行時には消えるため、
+  // deletedAt などを紛れ込ませて上書きされるのを防ぐ（マスアサインメント対策）。
   const updates: UpdateProjectInput = {};
   if (input.name !== undefined) {
     updates.name = input.name;
@@ -154,8 +142,6 @@ export async function restoreProject(
   const authed = requireLogin(session);
 
   await db.transaction(async (tx) => {
-    // `getActiveProject` は生存のみを返すので使えない。ここでは「削除済みであること」を
-    // 条件にして引く。生存中の PJ に対して復元を投げても NotFound になる。
     const [existing] = await tx
       .select()
       .from(projects)
@@ -166,18 +152,11 @@ export async function restoreProject(
       throw new NotFoundError("削除済みのプロジェクトが見つかりません");
     }
 
-    // `requireProjectOwner` は `projects.deletedAt` を見ない（authz.ts のコメント参照）。
-    // 「削除済み PJ への操作を owner に許すかは呼び出し側の責務」という設計なので、
-    // ここで削除済みであることを確認したうえで owner 判定を通す。
+    // `requireProjectOwner` は削除済みかどうかを見ないので、上で確かめてから呼ぶ。
     await requireProjectOwner(tx, authed, projectId);
 
-    // `.returning()` で実際に更新できたことまで確認する。
-    //
-    // 直前の SELECT と owner 判定を通っていても、その間に 30 日経過ぶんの物理削除（cron）が
-    // 割り込んで行が消えていれば UPDATE は 0 行になる。`.returning()` を付けずに投げっぱなしに
-    // すると、何も復元していないのに「復元しました」と出せてしまう（Cursor Bugbot 指摘）。
-    // ローカルのファイル DB では SQLite が競合を検出して例外にする可能性が高いが、本番の
-    // Turso（HTTP 接続）でも同じ保証があるとは限らないため、結果を見て判断する。
+    // 実際に更新できたことを `.returning()` で確かめる。owner 判定の後に物理削除（cron）が
+    // 割り込むと、0 行の更新なのに「復元しました」と出てしまう。
     const restored = await tx
       .update(projects)
       .set({ deletedAt: null })

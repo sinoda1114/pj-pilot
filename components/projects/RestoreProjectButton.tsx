@@ -1,12 +1,6 @@
 "use client";
 
-/**
- * 削除済みプロジェクトの復元ボタン（Issue #65）。
- *
- * 決定 D-15: 復元は削除と同じく role='owner' のみ。`DeleteProjectButton` と同じく
- * ボタン自体は誰でも押せる状態にし、権限が無い場合は Server Action 側の
- * ForbiddenError を通知として出す（認可の判定はサーバ側を正とする）。
- */
+/** ボタンは誰にでも見せ、owner かどうかはサーバ側で判定する（決定 D-15）。 */
 import { useTransition } from "react";
 import { Button } from "@mantine/core";
 import { notifications } from "@mantine/notifications";

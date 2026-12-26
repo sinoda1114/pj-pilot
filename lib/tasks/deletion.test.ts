@@ -249,7 +249,6 @@ describe("tasks/deletion", () => {
         NotFoundError,
       );
 
-      // 1回目の繰り上げでルートに上がった子が、2回目の呼び出しで動かされていない。
       expect((await getTaskById(handle.db, child.id))?.parentId).toBeNull();
       expect((await getTaskById(handle.db, child.id))?.deletedAt).toBeNull();
     });
@@ -314,15 +313,6 @@ describe("tasks/deletion", () => {
       expect((await getTaskById(handle.db, root.id))?.deletedAt).toBeNull();
     });
 
-    /**
-     * Issue #54: 「子タスクごと削除」したあと親だけを復元すると、子孫がゴミ箱に
-     * 取り残され、30日後の cron で静かに物理削除されていた（データ消失）。
-     *
-     * 復元の範囲は「**同じ操作で消したもの**」に限る。`deleteTaskSubtree` は全行に
-     * 同一の `deleted_at` を入れるので、それを手掛かりに判定する。別々のタイミングで
-     * 消した子まで巻き込んで戻すと、利用者が意図して残したものを勝手に復活させて
-     * しまうため。
-     */
     it("サブツリー削除した親を復元すると、同時に消した子孫もまとめて戻る（Issue #54）", async () => {
       const root = await insertTask({ title: "root" });
       const child = await insertTask({ title: "child", parentId: root.id });
@@ -339,13 +329,11 @@ describe("tasks/deletion", () => {
     it("別のタイミングで消した子孫は復活させない", async () => {
       const root = await insertTask({ title: "root" });
       const child = await insertTask({ title: "child", parentId: root.id });
-      // 先に子だけを消しておく（利用者が意図して消したもの）
       await deleteTask(handle.db, SESSION, child.id);
       await handle.db
         .update(tasks)
         .set({ deletedAt: new Date("2020-01-01T00:00:00Z") })
         .where(eq(tasks.id, child.id));
-      // そのあと親を消す
       await deleteTask(handle.db, SESSION, root.id);
 
       await restoreTask(handle.db, SESSION, root.id);
@@ -384,11 +372,8 @@ describe("tasks/deletion", () => {
     });
 
     it("祖先の行が物理削除で消えていても、そこで打ち切って対象タスクだけ復元する", async () => {
-      // 実際に起こり得る状態: `lib/tasks/purge.ts` は 30 日超前に論理削除された
-      // タスクを子の `parent_id` を書き換えずに物理削除する。本番（Turso の HTTP 接続）は
-      // 外部キー制約が効かない前提（lib/db/client.ts）なので、親だけ先に消えて
-      // 子の `parent_id` が宙に浮いたゴミ箱タスクが残り得る。
-      // その状態で復元しても NotFoundError にならず復元できることを確認する。
+      // purge は子の `parent_id` を外してから親を消すので、通常は起こらない。
+      // 宙に浮いた `parent_id` が残っていても、復元できることを確かめる。
       const ancestor = await insertTask({ title: "先に物理削除される祖先" });
       const child = await insertTask({ title: "残る子", parentId: ancestor.id });
       await deleteTaskSubtree(handle.db, SESSION, ancestor.id);
@@ -405,7 +390,6 @@ describe("tasks/deletion", () => {
     it("循環した parent_id があっても無限ループしない（防御的ガード）", async () => {
       const a = await insertTask({ title: "A" });
       const b = await insertTask({ title: "B", parentId: a.id });
-      // 本来 CHECK 制約では防げない多段循環（A→B→A）を直接 SQL で作る。
       await handle.db.update(tasks).set({ parentId: b.id }).where(eq(tasks.id, a.id));
       await handle.db.update(tasks).set({ deletedAt: new Date() }).where(eq(tasks.id, a.id));
 
@@ -414,13 +398,6 @@ describe("tasks/deletion", () => {
   });
 });
 
-/**
- * summary の印の付け外し（Issue #51）。
- *
- * 親子関係が変わるすべての経路で整合が取れていないと、「生存する子を持つ task」
- * （決定 D-11 の集計が効かない）や「子が0件の summary」（カンバン・ダッシュボードから
- * 消え、Gantt でもドラッグできない行き止まり）が生まれる。
- */
 describe("削除・復元と type='summary' の整合", () => {
   let dir: string;
   let handle: DbHandle;
@@ -495,14 +472,12 @@ describe("削除・復元と type='summary' の整合", () => {
 
     await promoteChildrenAndDeleteTask(handle.db, SESSION, parent.id);
 
-    // 子は祖父の直下へ上がるので、祖父が summary になる
     expect((await getTaskById(handle.db, grandparent.id))?.type).toBe("summary");
   });
 
   it("復元すると、親に summary の印が付き直す", async () => {
     const parent = await mk("親", null, "summary");
     const child = await mk("子", parent.id);
-    // 最後の子を消して印が外れた状態を作る
     await deleteTask(handle.db, SESSION, child.id);
     expect((await getTaskById(handle.db, parent.id))?.type).toBe("task");
 
@@ -512,9 +487,6 @@ describe("削除・復元と type='summary' の整合", () => {
   });
 
   it("子を繰り上げて消したサマリーを復元しても、子0件のサマリーは復活させない", async () => {
-    // 復元は親方向だけでなく自分自身の印も整える必要がある。子0件のサマリーが
-    // 復活すると、カンバン・ダッシュボードから消え Gantt でも動かせない
-    // 行き止まりの行になる（実測で再現）。
     const grandparent = await mk("祖父", null);
     const parent = await mk("親", grandparent.id, "summary");
     await mk("子", parent.id);

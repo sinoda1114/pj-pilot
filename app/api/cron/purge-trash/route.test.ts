@@ -6,9 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDb, type DbHandle } from "../../../../lib/db/client";
 import { projects, tasks } from "../../../../lib/db/schema";
 
-// `GET`/`POST` は `lib/db` の DB シングルトン（環境変数から接続先を決める）を
-// 直接使うため、テスト用の一時ファイル DB に差し替える
-// （`app/projects/[id]/tasks/actions.test.ts` と同じ vi.mock パターン）。
 const state = vi.hoisted(() => ({ db: undefined as unknown }));
 
 vi.mock("../../../../lib/db", () => ({

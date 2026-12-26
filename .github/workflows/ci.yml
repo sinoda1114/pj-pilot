@@ -95,12 +95,8 @@ jobs:
             echo "CI を全部流します: ${reason:-判定に失敗した}" | tee -a "${GITHUB_STEP_SUMMARY}"
           fi
 
-  # `secrets: inherit` は付けない（Amazon Q の指摘を検証して採用）。
-  # 呼び出し先の node-ci.yml は `secrets.*` を一切参照しておらず（実物を確認済み）、
-  # CIに必要な値は非シークレットの .github/ci.env から供給される。
-  # inherit を付けると使いもしないワークフローへ全シークレット（Turso のトークン等）が
-  # 渡るだけなので、最小権限のため外す。呼び出し先が将来シークレットを必要としたら、
-  # inherit ではなく `secrets:` マップで必要なものだけを明示的に渡すこと。
+  # `secrets: inherit` は付けない。呼び出し先は `secrets.*` を使わず、必要な値は .github/ci.env から
+  # 渡るため、付けると全シークレットを無用に渡すことになる。必要になったら `secrets:` で使うものだけを渡す。
   ci:
     needs: reuse-pr-result
     # PR では reuse-pr-result が skipped になる。`!cancelled()` がないと ci も一緒に省かれる。

@@ -1,12 +1,6 @@
 "use client";
 
-/**
- * プロジェクト配下（タスク / Gantt / ゴミ箱）のタブナビゲーション（M2 #13）。
- * 各タブは実体としては別ルートなので、`usePathname` で現在地を判定して
- * アクティブ表示だけ切り替える（Mantine 内部の選択状態には頼らない）。
- * タスク/Gantt/ゴミ箱の各画面は他エージェントが並行実装中のため、
- * リンク先が未実装（404）でも実害はない。
- */
+/** 各タブは別ルートなので、選択状態は Mantine に持たせず `usePathname` で決める。 */
 import { TabsList, TabsTab, Tabs } from "@mantine/core";
 import Link from "next/link";
 import { usePathname } from "next/navigation";

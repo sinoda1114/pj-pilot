@@ -64,12 +64,6 @@ export default async function ProjectsPage() {
         </Stack>
       )}
 
-      {/*
-        削除済みプロジェクト（Issue #65）。以前は論理削除したあと復元する手段が
-        どこにも無く、30日後に配下タスクごと物理削除されるまで取り戻せなかった。
-        件数が 0 のときはセクションごと出さない（通常はここが空なので、常時出すと
-        一覧のノイズになる）。
-      */}
       {deletedProjectList.length > 0 ? (
         <Stack gap="sm" mt="xl">
           <Title order={3} size="h5" c="dimmed">

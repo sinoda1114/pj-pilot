@@ -1,15 +1,8 @@
 "use client";
 
 /**
- * タスク詳細・編集用の Drawer（M2 #14〜#17）。
- *
- * 既知の落とし穴（CLAUDE.md 直下の指示・実機確認済みバグ）への対応として、
- * Mantine のコンパウンドコンポーネントはドット記法（`Drawer.Body` 等）を一切使わず、
- * フラットな named export（`DrawerRoot` / `DrawerBody` 等）だけを使用する。
- *
- * 日付は `@mantine/dates` v9 の `DateStringValue`（'YYYY-MM-DD' 文字列）をそのまま
- * `DatePickerInput` の value/onChange に使う。Date オブジェクトへの変換を一切挟まないため、
- * §3.2 の「日付はタイムゾーン変換をしない」規約に自然に従う。
+ * 日付は `@mantine/dates` の文字列（'YYYY-MM-DD'）のまま扱い、Date へ変換しない
+ * （§3.2 の「日付はタイムゾーン変換をしない」規約）。
  */
 import {
   Alert,
@@ -123,7 +116,6 @@ export interface TaskDrawerProps {
   task: Task | null;
   initialAssignees: string[];
   onClose: () => void;
-  /** 保存・削除が成功したときに呼ばれる。呼び出し側で Drawer を閉じて一覧を再取得する想定。 */
   onSaved: () => void;
 }
 

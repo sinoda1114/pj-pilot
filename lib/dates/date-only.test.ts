@@ -45,7 +45,6 @@ describe("date-only", () => {
     });
 
     it("土日を挟んでも暦日のまま加算する（決定 D-09: 稼働日換算はしない）", () => {
-      // 2026-08-07 は金曜日
       expect(addDaysToDateOnly("2026-08-07", 3)).toBe("2026-08-10");
     });
   });
@@ -64,18 +63,12 @@ describe("date-only", () => {
     });
   });
 
-  /**
-   * Phase 2 §6.3。Vercel のサーバーは UTC で動くため、素朴に日付を取ると
-   * JST の 0:00〜9:00 の間はサーバー側の日付が1日前になり、
-   * ダッシュボードの「期限超過」判定が丸1日ずれる。
-   */
   describe("todayInTimeZone", () => {
     it("JST の 0:00 直後は、UTC ではまだ前日でも当日の日付を返す", () => {
       // 2026-08-08 00:30 JST = 2026-08-07 15:30 UTC
       const now = new Date("2026-08-07T15:30:00Z");
 
       expect(todayInTimeZone("Asia/Tokyo", now)).toBe("2026-08-08");
-      // 取り違えていないことを示すため、UTC 側も併せて確認する
       expect(todayInTimeZone("UTC", now)).toBe("2026-08-07");
     });
 
@@ -102,12 +95,6 @@ describe("date-only", () => {
 });
 
 describe("addDaysToDateOnly: 年のゼロ埋め", () => {
-  /**
-   * `toDateOnly` が年を `padStart` していないと、1000年より前へ繰り下がったときに
-   * `"999-12-31"` のような3桁年になる。`isValidDateOnly` は `^\d{4}-\d{2}-\d{2}$` なので
-   * これを不正と判定するのに、`persistPropagateResult` は検証せず DB に書き込む。
-   * 結果、そのタスクは以後フォームからも Undo からも触れなくなる（実測で確認）。
-   */
   it("1000年より前に繰り下がっても 'YYYY-MM-DD' 形式を保つ", () => {
     const result = addDaysToDateOnly("1000-01-01", -1);
 

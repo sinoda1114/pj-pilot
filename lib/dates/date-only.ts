@@ -22,12 +22,7 @@ export function isValidDateOnly(value: string): boolean {
   );
 }
 
-/**
- * 'YYYY-MM-DD' を [year, month, day] の数値タプルへ分解する。
- * 呼び出し側は事前に `isValidDateOnly` で検証済みの文字列を渡す前提だが、
- * `noUncheckedIndexedAccess` 下で `split` の要素は `number | undefined` になるため、
- * ここで一箇所だけ非 null アサーションをまとめて行う。
- */
+/** `isValidDateOnly` で検証済みの文字列だけを渡すこと。 */
 function parseDateOnlyParts(dateOnly: string): [number, number, number] {
   const parts = dateOnly.split("-").map(Number);
   return [parts[0]!, parts[1]!, parts[2]!];
@@ -41,12 +36,8 @@ function toUtcNoon(dateOnly: string): Date {
 }
 
 function toDateOnly(date: Date): string {
-  // 年もゼロ埋めする。1000年より前へ繰り下がると `"999-12-31"` のような3桁年になり、
-  // `isValidDateOnly`（`^\d{4}-\d{2}-\d{2}$`）が不正と判定する文字列が出来上がる。
-  // それでも `persistPropagateResult` は検証せず DB に書き込むため、そのタスクは
-  // 以後フォームからも Undo からも触れなくなる（実測で確認）。
-  // 9999年超（5桁）は date-only 文字列では表現できないので、ここでは桁を削らず
-  // そのまま返し、検出は `isValidDateOnly` の責務とする。
+  // 年もゼロ埋めする。3桁の年は `isValidDateOnly` が不正と判定するため、保存されると
+  // そのタスクをフォームからも Undo からも直せなくなる。
   const year = String(date.getUTCFullYear()).padStart(4, "0");
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
   const day = String(date.getUTCDate()).padStart(2, "0");
@@ -70,20 +61,10 @@ export function diffInCalendarDays(a: string, b: string): number {
 }
 
 /**
- * 指定したタイムゾーンにおける「今日」を date-only 文字列で返す（Phase 2 §6.3）。
+ * 指定したタイムゾーンでの「今日」を date-only 文字列で返す。
  *
- * このファイルの他の関数と違い、ここだけはタイムゾーンを明示的に扱う。
- * 「今日」は絶対時刻からしか決まらず、どのタイムゾーンで見るかで答えが変わるためで、
- * §3.2 の「タイムゾーン変換をしない」規約と矛盾しない（変換ではなく、境界での確定）。
- *
- * **Vercel のサーバーは UTC で動く。** 素朴に `new Date().toISOString().slice(0, 10)` と
- * 書くと、JST の 0:00〜9:00 の間はサーバー側の日付が1日前になり、ダッシュボードの
- * 「期限超過」判定が丸1日ずれる。呼び出し側は必ず対象のタイムゾーン（本件では
- * `"Asia/Tokyo"`）を明示すること。
- *
- * `en-CA` ロケールを使うのは、その日付書式が ISO と同じゼロ埋めの `YYYY-MM-DD` に
- * なるため。手で `getFullYear()` 等を組み立てるとタイムゾーン適用を取りこぼすので、
- * `Intl` に整形ごと任せる。
+ * Vercel のサーバーは UTC で動くため、`toISOString().slice(0, 10)` だと JST の 0:00〜9:00 は
+ * 前日になる。`en-CA` を使うのは、書式が `YYYY-MM-DD` になるため。
  *
  * @param timeZone IANA タイムゾーン名（例: `"Asia/Tokyo"`）
  * @param now 判定の基準時刻。テストで境界時刻を固定するために差し替えられる

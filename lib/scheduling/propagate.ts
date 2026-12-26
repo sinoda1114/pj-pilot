@@ -1,18 +1,6 @@
 /**
  * 依存連動（ギャップ維持型）の伝播ロジック。docs/IMPLEMENTATION_PLAN.md §5 を実装する。
- *
- * DB にも React にも依存しない純粋関数群。呼び出し側（Server Action）が
- * ScheduleTask[] / Dependency[] を渡し、変更結果を受け取って永続化する。
- *
- * アルゴリズムの要点（§5.1）:
- *   1. T 自身の日付は常に更新する（移動 or リサイズ）。
- *   2. PJ の連動トグル OFF、または修飾キー押下時は T のみで終了する。
- *   3. task_dependencies を有向グラフとみなし、T から到達可能な後続を
- *      トポロジカル順（実装上は BFS で十分）に走査する。
- *   4. 削除済み・ピン留めのタスクは動かさず、そこで枝を打ち切る（決定 D-06）。
- *   5. 訪問済みノードは再シフトしない（合流時の二重適用防止、T-5）。
- *   6. 影響を受けたタスクの祖先 summary を、子の日付/工数/進捗から
- *      深い方から順に再計算する（ボトムアップ、決定 D-11）。
+ * DB にも React にも依存しない純粋関数群。
  */
 
 import { addDaysToDateOnly } from "../dates/date-only";
@@ -47,10 +35,6 @@ function toDateChange(t: ScheduleTask): DateChange {
   return { startDate: t.startDate, endDate: t.endDate };
 }
 
-/**
- * T から到達可能な後続を辿り、動かせるタスクに Δ を適用する。
- * ピン留め・削除済みのタスクに達したら、そこで枝を打ち切る（そのタスク自身は動かさない）。
- */
 function propagateToSuccessors(
   startId: string,
   deltaDays: number,
@@ -76,28 +60,20 @@ function propagateToSuccessors(
 
     if (successor.isDeleted) {
       skipped.push({ id, reason: "deleted" });
-      continue; // このタスクより先へは伝播しない
+      continue;
     }
     if (successor.isPinned) {
       skipped.push({ id, reason: "pinned" });
-      continue; // このタスクより先へは伝播しない
+      continue;
     }
 
-    // サマリーは Δ を適用せず、**そこで枝を打ち切る**（Issue #50）。
+    // サマリーは動かさず、そこで枝を打ち切る（Issue #50）。
     //
-    // サマリーの日付は子から導出するのが正（決定 D-11）。依存の後続として Δ シフト
-    // すると、子が動かない場合にサマリーだけがズレて永続化され、その後に子を1日でも
-    // 動かすと再集計が走って**利用者が触っていない行が勝手に元へ戻る**
-    // （実測: 08-01〜08-20 → 08-13〜07-16 → 08-01〜08-20）。原因が見えないため
-    // 利用者からは不可解な巻き戻しにしか見えない。
+    // サマリーの日付は子から導出する（決定 D-11）。ここで動かすと、次に子を動かしたときの
+    // 再集計で、利用者が触っていない行が元へ戻る。後続だけを動かすと、サマリーの終了より前に
+    // 後続が始まり、FS の順序が壊れる。
     //
-    // 枝を打ち切るのはピン留め・削除済みと同じ理由。動かなかったタスクの後続だけを
-    // 動かすと FS（先行が終わってから後続を開始）の順序が壊れる。実測では
-    // X→S(summary)→Z で X を −10 日動かすと、S が 08-05〜08-20 のままなのに
-    // Z だけ 08-12 始まりになり、S の終了より前に Z が始まっていた。
-    //
-    // マイルストーンは対象外（動かす）。子から日付を導出する仕組みが無いため、
-    // 止めると Gantt から日付を変える手段が無くなってしまう。
+    // マイルストーンは動かす。子から日付を導出しないため、止めると Gantt から変えられなくなる。
     if (successor.type === "summary") {
       skipped.push({ id, reason: "summary" });
       continue;
@@ -111,12 +87,8 @@ function propagateToSuccessors(
 }
 
 /**
- * summary タスクの progress/estimatedHours/actualHours を、直接の子から集計する
- * （決定 D-11: 工数は単純合計、進捗は見積工数による加重平均。見積が無い子は重み 1）。
- *
- * ドラッグ操作による伝播（moveTask/resizeTaskEnd 内の recomputeAncestorSummaries）と、
- * タスク CRUD 経由の再集計（lib/tasks/summary.ts）の両方から呼ばれる、この2経路で
- * 数式が食い違わないようにするための唯一の計算箇所。DB も React も参照しない純粋関数。
+ * サマリーの進捗・工数を、直接の子から集計する（決定 D-11: 工数は単純合計、進捗は見積工数による
+ * 加重平均。見積が無い子は重み 1）。
  */
 export function aggregateSummaryValues(
   children: Pick<ScheduleTask, "progress" | "estimatedHours" | "actualHours">[],
@@ -159,7 +131,7 @@ function computeDepths(tasks: ScheduleTask[]): Map<string, number> {
       return cached;
     }
     if (visiting.has(id)) {
-      return 0; // 循環した parentId チェーン。これ以上遡らない。
+      return 0;
     }
     visiting.add(id);
 
@@ -175,11 +147,7 @@ function computeDepths(tasks: ScheduleTask[]): Map<string, number> {
   return depths;
 }
 
-/**
- * 変更されたタスクの祖先 summary を、深い方（子に近い方）から順に再計算する。
- * 日付は子の min(start)/max(end)、工数は単純合計、進捗は見積工数による加重平均
- * （見積が無い子は重み 1 の均等重みとして混ぜる。決定 D-11）。
- */
+/** 子に近い祖先から順に再計算する。日付は子の min(start)/max(end)。 */
 function recomputeAncestorSummaries(
   changedIds: string[],
   tasksById: Map<string, ScheduleTask>,
@@ -190,8 +158,7 @@ function recomputeAncestorSummaries(
   for (const id of changedIds) {
     const visited = new Set<string>([id]);
     let parentId = tasksById.get(id)?.parentId ?? null;
-    // parentId が循環している不整合データでも無限ループしないよう、訪問済みで打ち切る
-    // （computeDepths の depthOf と同じ理由。§9 参照）。
+    // parentId が循環している壊れたデータでも止まるよう、訪問済みで打ち切る。
     while (parentId && !visited.has(parentId)) {
       visited.add(parentId);
       ancestorIds.add(parentId);
@@ -214,41 +181,18 @@ function recomputeAncestorSummaries(
     if (!summary) {
       continue;
     }
-    // `type` が summary でない祖先は書き換えない。
-    //
-    // 再集計の経路はここ（ドラッグの伝播）と `lib/tasks/summary.ts` の2つあり、
-    // 計算式は `aggregateSummaryValues` に共通化されているが、**対象の選び方**は
-    // 揃っていなかった。`summary.ts` は同じガードを持つのに対し、こちらは型を見ずに
-    // 全祖先を再集計していたため、WBS でインデントして子を持っただけの通常タスク
-    // （`indentTask` は親の `type` を変えず、そもそも `type: "summary"` を設定する
-    // 本番経路が無い）に対して、無関係なタスクをドラッグしただけで日付・進捗・工数が
-    // 上書きされ、そのまま永続化されていた（Issue #51）。
-    //
-    // なお「親タスクをどうやって summary にするか」は仕様判断が要るため別課題
-    // （Issue #51 の後半）。ここでは2経路の挙動を揃えて破壊を止めることに絞る。
+    // 通常のタスクは子を持っていても書き換えない（Issue #51）。
     if (summary.type !== "summary") {
       continue;
     }
-    // 論理削除済みのサマリー自身も書き換えない。
-    //
-    // 子側には下の `!c.isDeleted` フィルタがあるのに、サマリー自身の生存は見て
-    // いなかった。対になる `lib/tasks/summary.ts` は `ancestor.deletedAt !== null` で
-    // 除外しており、非対称だった。「削除済みサマリーに生存する子がぶら下がる」状態が
-    // あると、ゴミ箱の中の行の日付・進捗・工数が伝播のたびに書き換わる（監査で実測）。
-    // その状態はアプリの正規経路からは作れないことも確認済みだが、2経路の条件を
-    // 揃えておく。
+    // ゴミ箱の中のサマリーは書き換えない。
     if (summary.isDeleted) {
       continue;
     }
     const children = (childrenOf.get(id) ?? [])
       .map((childId) => latestById.get(childId) ?? tasksById.get(childId))
       .filter((c): c is ScheduleTask => c !== undefined)
-      // 論理削除済みの子は集計に混ぜない。
-      // 伝播ロジックには削除済みタスクも渡ってくる（`listAllTasksByProject` は
-      // 削除済みを含む。後続が削除済みかを見て枝を打ち切るために必要）。一方
-      // `lib/tasks/summary.ts` は `listActiveChildren`（生存のみ）で集計するため、
-      // ここで混ぜると2経路の結果が食い違い、ドラッグと「元に戻す」で同じ summary の
-      // 日付・工数が行き来する。
+      // `listAllTasksByProject` は削除済みも返すため、集計に混ぜないようここで除く。
       .filter((c) => !c.isDeleted);
 
     if (children.length === 0) {
@@ -311,10 +255,6 @@ function buildChildrenMap(tasks: ScheduleTask[]): Map<string, string[]> {
   return map;
 }
 
-/**
- * 共通の伝播処理。T 自身の新しい日付（selfAfter）は呼び出し側（moveTask / resizeTaskEnd）が
- * 決め、この関数は「Δ をどう後続へ伝播するか」だけを担う。
- */
 function runPropagation(input: PropagateInput, selfAfter: DateChange): PropagateResult {
   const { taskId, deltaDays, tasks, dependencies, dependencySyncEnabled, bypassSync } = input;
 
@@ -346,7 +286,6 @@ function runPropagation(input: PropagateInput, selfAfter: DateChange): Propagate
     }
   }
 
-  // 変更後の日付を反映した最新状態を使って summary を再計算する。
   const updatedTasksById = new Map(tasksById);
   for (const change of changes) {
     const original = updatedTasksById.get(change.id);
@@ -376,21 +315,11 @@ function runPropagation(input: PropagateInput, selfAfter: DateChange): Propagate
 }
 
 /**
- * サマリー再計算による日付変更を `changes` へ畳み込む。
+ * サマリーの再計算による日付変更を `changes` へ畳み込む。
  *
- * 1つのタスクが「依存の後続として Δ シフトされる対象」と「動いた子を持つ祖先サマリー」を
- * **兼ねる**ことがある（サマリーとその子の両方に依存を張れば作れる。依存作成側は
- * 自己参照・別プロジェクト・重複・循環しか弾かない）。単純に連結すると同じ id が
- * 2件並び、次の2つが壊れる。
- *
- *   - `persistPropagateResult` が同じ行を2回 UPDATE する（後勝ち）。
- *   - `GanttView` は `changes[].before` をそのまま Undo の payload にするため、
- *     2件目の `before`（＝Δシフト後の値。`recomputeAncestorSummaries` はシフト済みの
- *     状態から `before` を取る）が後勝ちし、「元に戻す」を押しても**元の日付に戻らない**。
- *
- * そこで id で畳み込み、`before` は最初の（本当に操作前の）値を保ち、`after` だけを
- * 再集計結果で上書きする。サマリーの日付は子から導出するのが正（決定 D-11）なので、
- * 最終値は再集計結果を採る。
+ * 依存の後続として動いたタスクが、動いた子を持つサマリーを兼ねることがある。単純に連結すると
+ * 同じ id が2件並び、`GanttView` の「元に戻す」が2件目の `before`（シフト後の値）を使うため、
+ * 元の日付に戻らない。`before` は最初の値を保ち、`after` だけを再集計の結果で上書きする。
  */
 function mergeSummaryDateChanges(
   changes: TaskChange[],
@@ -410,21 +339,11 @@ function mergeSummaryDateChanges(
     merged[existingIndex] = { ...existing, after: summaryChange.after };
   }
 
-  // 畳み込みの結果 `before === after` になる行（Δシフト後に子から再集計して元の位置へ
-  // 戻るケース）も**落とさない**。`GanttView` は `changes` をループして SVAR の楽観更新を
-  // リコンサイルするため、ここで落とすとドラッグで動かしたバーに `update-task` が飛ばず、
-  // 「画面は動いたまま・DB は元のまま」という不整合が残る（一度そう実装して退行させた）。
-  //
-  // このとき `persistPropagateResult` は start/end に同じ値を書く UPDATE を1回流す。
-  // 日付そのものは変わらないが、`updated_at` は変わる（`lib/db/schema/app.ts` の
-  // `timestamps` が `$onUpdate` を持つため、値が同一でも UPDATE のたびに更新される。
-  // Copilot の指摘を受けてスキーマ定義で確認済み）。現状 `updatedAt` を読む処理は
-  // アプリ内に無いため実害は無いが、更新日時での並び替え・同期・監査を入れる際は
-  // 「日付が変わっていないのに更新扱いになる行がある」点に注意すること。
+  // 畳み込みの結果 `before === after` になる行も落とさない。`GanttView` は `changes` を使って
+  // 楽観更新を確定値に直すため、落とすと画面は動いたまま、DB は元のままになる。
   return merged;
 }
 
-/** タスクをドラッグで Δ 日移動する（start・end とも Δ シフト）。 */
 export function moveTask(input: PropagateInput): PropagateResult {
   const target = input.tasks.find((t) => t.id === input.taskId);
   if (!target) {
@@ -434,10 +353,6 @@ export function moveTask(input: PropagateInput): PropagateResult {
   return runPropagation(input, selfAfter);
 }
 
-/**
- * タスクのバーをリサイズして終了日だけを Δ 日動かす（決定 D-01）。
- * 開始日は変えず、後続への伝播は移動時と同じ Δ を使う。
- */
 export function resizeTaskEnd(input: PropagateInput): PropagateResult {
   const target = input.tasks.find((t) => t.id === input.taskId);
   if (!target) {
@@ -466,17 +381,13 @@ export function resizeTaskStart(input: PropagateInput): PropagateResult {
   return runPropagation({ ...input, bypassSync: true }, selfAfter);
 }
 
-/**
- * `predecessorId → successorId` の依存を追加した場合にサイクルができるかを判定する。
- * 依存の作成時（Server Action）にこの関数で事前チェックし、true なら追加を拒否する（§5.2）。
- */
 export function wouldCreateCycle(
   dependencies: Dependency[],
   predecessorId: string,
   successorId: string,
 ): boolean {
   if (predecessorId === successorId) {
-    return true; // 自己参照は常にサイクル
+    return true;
   }
 
   const successorsOf = buildSuccessorMap(dependencies);

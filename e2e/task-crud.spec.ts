@@ -5,14 +5,7 @@ import { setTaskAssignees } from "../lib/tasks/assignees";
 import { updateTask } from "../lib/tasks/service";
 import { addSessionCookies, createTestUser } from "./helpers/auth";
 
-/**
- * タスク CRUD 画面の e2e（M2 #14〜#17）。
- *
- * テスト用のプロジェクトはシード（`npm run db:seed`）に依存せず、
- * `lib/projects/service.ts` の `createProject` をテストのセットアップから直接呼んで
- * 用意する。webServer（`npm run build && npm run start`）が使うのと同じ DB ファイルを
- * 同じ URL 解決ロジック（`TURSO_DATABASE_URL` が無ければ `file:local.db`）で直接開く。
- */
+/** webServer が使うのと同じ DB ファイルを、同じ URL の決め方で直接開く。 */
 
 let session: Awaited<ReturnType<typeof createTestUser>>;
 let handle: DbHandle;
@@ -46,7 +39,6 @@ test("タスクを新規作成→一覧に表示→Drawerで編集→保存が�
   await page.goto(`/projects/${projectId}/tasks`);
   await expect(page.getByRole("heading", { level: 2 })).toBeVisible();
 
-  // --- 新規作成 ---
   await page.getByRole("button", { name: "新規タスク作成" }).click();
 
   const createDialog = page.getByRole("dialog");
@@ -58,12 +50,10 @@ test("タスクを新規作成→一覧に表示→Drawerで編集→保存が�
   await createDialog.getByLabel("担当者").press("Enter");
   await createDialog.getByRole("button", { name: "保存" }).click();
 
-  // 保存成功で Drawer が閉じ、一覧に反映される。
   await expect(createDialog).toBeHidden();
   await expect(page.getByText(taskTitle, { exact: true })).toBeVisible();
   await expect(page.getByText("e2e-assignee", { exact: true })).toBeVisible();
 
-  // --- 編集 ---
   await page.getByText(taskTitle, { exact: true }).click();
 
   const editDialog = page.getByRole("dialog");

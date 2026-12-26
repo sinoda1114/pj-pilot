@@ -5,19 +5,6 @@ import { createProject } from "../lib/projects/service";
 import { createTask } from "../lib/tasks/service";
 import { addSessionCookies, createTestUser } from "./helpers/auth";
 
-/**
- * CSV エクスポートの e2e。
- *
- * テストデータは他のスペックと同様に `lib` 配下の service を直接呼んで用意し、
- * webServer（`npm run build && npm run start`）が使うのと同じ DB ファイルを
- * 同じ URL 解決ロジック（`TURSO_DATABASE_URL` が無ければ `file:local.db`）で開く。
- *
- * ダウンロードは `page.waitForEvent("download")` で捕捉し、保存されたファイルを
- * 読み直して中身を検証する。検証したいのは「画面の状態がそのまま CSV になっているか」
- * （日本語ラベル・BOM・フィルター適用後の行）であり、これは単体テストでは
- * 確認できないため e2e に置いている。
- */
-
 const UTF8_BOM = "\uFEFF";
 
 let session: Awaited<ReturnType<typeof createTestUser>>;
@@ -33,7 +20,6 @@ let projectName: string;
  */
 let overdueTaskTitle: string;
 
-/** JST の今日。ファイル名の日付検証に使う（サーバーは UTC 稼働なので JST で求める）。 */
 const todayInJst = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Tokyo",
   year: "numeric",
@@ -41,7 +27,6 @@ const todayInJst = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 }).format(new Date());
 
-/** ダウンロードされたファイルを文字列として読む。 */
 async function readDownload(download: { path: () => Promise<string | null> }): Promise<string> {
   const filePath = await download.path();
   expect(filePath).not.toBeNull();
@@ -60,7 +45,6 @@ test.beforeAll(async () => {
   const project = await createProject(handle.db, { userId: session.userId }, { name: projectName });
   projectId = project.id;
 
-  // 通常のタスク（未着手・優先度 高）
   await createTask(handle.db, { userId: session.userId }, projectId, {
     title: "CSV通常タスク",
     startDate: "2026-08-01",
@@ -69,7 +53,6 @@ test.beforeAll(async () => {
     priority: "high",
     progress: 30,
   });
-  // エスケープが必要なタイトル（カンマとダブルクォートを含む）
   await createTask(handle.db, { userId: session.userId }, projectId, {
     title: 'CSV"引用",カンマ入り',
     startDate: "2026-08-02",
@@ -86,7 +69,6 @@ test.beforeAll(async () => {
     status: "todo",
     priority: "low",
   });
-  // 期限を大きく過ぎた未完了タスク（ダッシュボードの期限超過一覧に出る）
   await createTask(handle.db, { userId: session.userId }, projectId, {
     title: overdueTaskTitle,
     startDate: "2020-01-01",
@@ -118,7 +100,6 @@ test("タスク一覧の CSV に日本語ラベルと BOM が入り、RFC 4180 �
 
   const content = await readDownload(download);
 
-  // Excel が日本語を文字化けさせないよう BOM 付きで出す
   expect(content.startsWith(UTF8_BOM)).toBe(true);
 
   const lines = content.slice(UTF8_BOM.length).split("\r\n");
@@ -126,12 +107,10 @@ test("タスク一覧の CSV に日本語ラベルと BOM が入り、RFC 4180 �
   // ここを文字列で固定しているので、片方だけ順序を変えると必ず落ちる。
   expect(lines[0]).toBe("タイトル,ステータス,優先度,担当者,開始日,終了日,進捗");
 
-  // DB の enum 値ではなく画面と同じ日本語ラベルで出ていること
   expect(content).toContain("CSV通常タスク,未着手,高,,2026-08-01,2026-08-05,30");
   expect(content).not.toContain("todo");
   expect(content).not.toContain("in_progress");
 
-  // カンマ・ダブルクォートを含むタイトルは囲みとダブルクォートの二重化が行われること
   expect(content).toContain('"CSV""引用"",カンマ入り",対応中,緊急,,2026-08-02,2026-08-06,50');
 
   expect(content).toContain("\r\n'=1+1,未着手,");
@@ -160,7 +139,6 @@ test("フィルターを適用すると、表示されている行だけが CSV 
     .slice(1)
     .filter((line) => line.length > 0);
 
-  // 絞り込んだ結果（対応中の1件）だけが出る。全件ではない。
   expect(bodyLines).toHaveLength(1);
   expect(bodyLines[0]).toContain("対応中");
   expect(content).not.toContain("CSV通常タスク");

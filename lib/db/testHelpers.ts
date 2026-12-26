@@ -1,8 +1,6 @@
 /**
- * テスト専用ヘルパー。`project_members.userId` / `task_assignees.userId` は
- * `user.id` への外部キー制約を持つ（フォローアップ課題）ため、ダミーの
- * userId文字列（"owner-1"・"alice"等）を使うテストでは、対応する`user`行を
- * 事前に作成しておく必要がある。
+ * `project_members.userId` は `user.id` への外部キー制約を持つため、ダミーの userId を使う
+ * テストでは、対応する `user` 行を先に作っておく。
  */
 import type { DbHandle } from "./client";
 import { user } from "./schema";

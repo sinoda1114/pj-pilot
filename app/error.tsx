@@ -1,21 +1,14 @@
 "use client";
 
 /**
- * 未捕捉例外の簡易受け皿。特に `requireLogin`/`requireProjectOwner`
- * （`lib/auth/authz.ts`）が投げる `UnauthorizedError`/`ForbiddenError` は
- * 各ページの Server Component 内で未catchのまま投げているため、ここで
- * 受け止める（Cookieはあるがセッションが無効/期限切れ、またはドメイン制限に
- * 反する場合に発生しうる。多層防御の一環）。
+ * `requireLogin` / `requireProjectOwner` が投げる例外の受け皿。Cookie はあるがセッションが
+ * 無効、またはドメイン制限に反するときに届く。
  *
- * Next.js は本番ビルドで Error オブジェクトの詳細（`message`等）をクライアントへ
- * 渡す前に取り除く仕様のため、`error.name`でエラー種別を判定して出し分ける
- * ことはしない（開発環境では動いても本番で当てにできない）。
+ * 本番ビルドの Next.js はエラーの詳細を取り除いてからクライアントへ渡すため、
+ * `error.name` による出し分けはしない。
  *
- * 「プロジェクト一覧へ戻る」導線は意図的に置かない。`proxy.ts`はCookieの
- * 有無しか見ないため、Cookieはあるがセッションが無効/期限切れ/ドメイン制限に
- * 反する状態だと、`/projects`へ戻ってもproxyを素通りしてrequireLoginで再度
- * 例外→この画面、というループに陥る（Cursor Bugbot指摘）。ログイン画面への
- * 導線だけを常に出す。
+ * 「プロジェクト一覧へ戻る」導線は置かない。`proxy.ts` は Cookie の有無しか見ないので、
+ * この画面へ戻ってくるループになる。
  */
 import { useEffect } from "react";
 import { Button, Center, Stack, Text, Title } from "@mantine/core";

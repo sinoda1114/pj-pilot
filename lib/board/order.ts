@@ -10,7 +10,6 @@
  * 全件 UPDATE でも数十行に収まるため、不変条件が明快なこちらを優先する。
  */
 
-/** `index` を `[0, max]` の範囲に丸める。UI やクライアントから範囲外の値が届いても壊れないようにする。 */
 function clampIndex(index: number, max: number): number {
   if (!Number.isFinite(index)) {
     return max;
@@ -36,8 +35,6 @@ export function reorderWithinColumn(
   }
 
   const withoutTask = column.filter((id) => id !== taskId);
-  // 丸めの上限は「取り除いたあとの長さ」。取り除く前の length で丸めると、
-  // 末尾へ移動したいときに 1 つ手前で止まる。
   const insertAt = clampIndex(toIndex, withoutTask.length);
 
   withoutTask.splice(insertAt, 0, taskId);

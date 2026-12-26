@@ -1,9 +1,3 @@
-/**
- * Gantt画面のドラッグ連動 Server Actions のテスト（M4）。
- *
- * `app/projects/[id]/tasks/actions.test.ts` と同じパターンで、`db` シングルトンと
- * `getSession()` を `vi.mock` で差し替える。
- */
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -335,9 +329,7 @@ describe("app/projects/[id]/gantt/actions", () => {
 
   describe("resizeTaskEndAction の不変条件", () => {
     it("終了日が開始日より前になるリサイズは拒否し、DBを変更しない", async () => {
-      // SVAR 側にバー幅の clamp があるため Gantt UI からは起こせないが、
-      // Server Action は直接呼べるため守る。実測では -30 で
-      // 2026-08-10〜2026-07-13 という逆転データが書き込めてしまっていた。
+      // SVAR の画面からは起こせないが、Server Action は直接呼べるため守る。
       state.session = SESSION;
       const { a } = await setupProjectWithChain();
 
@@ -454,9 +446,6 @@ describe("app/projects/[id]/gantt/actions", () => {
     });
 
     it("終了日が開始日より前なら失敗する（他の全経路が守っている不変条件）", async () => {
-      // `lib/tasks/service.ts` の `assertValidDateRange` はフォーム経由の全更新で
-      // これを弾く。ここだけ抜けていると逆転した日付を注入でき、Gantt の描画と
-      // 伝播計算が壊れたうえ、UI からは直せなくなる。
       state.session = SESSION;
       const { a } = await setupProjectWithChain();
 
@@ -484,7 +473,6 @@ describe("app/projects/[id]/gantt/actions", () => {
         .where(eq(tasks.id, a.id));
 
       const result = await undoDateChangesAction(projectId, [
-        // 削除済み a のスナップショットは逆転したまま
         {
           id: a.id,
           before: { startDate: "2026-08-10", endDate: "2026-07-13" },
@@ -503,10 +491,6 @@ describe("app/projects/[id]/gantt/actions", () => {
     });
 
     it("論理削除済みタスクは書き換えず、残りのタスクは戻す", async () => {
-      // `listAllTasksByProject` は削除済みも返す（伝播が「後続が削除済みか」を見るために
-      // 必要）。絞らないとゴミ箱の中のタスクの日付まで書き換えられる。
-      // 一方で payload 全体を拒否すると、ドラッグから「元に戻す」までの間に他の誰かが
-      // 1件削除しただけで、正常なタスクまで戻せなくなる。該当分だけ落として残りは戻す。
       state.session = SESSION;
       const { a, b } = await setupProjectWithChain();
       await handle.db.update(tasks).set({ deletedAt: new Date() }).where(eq(tasks.id, a.id));
@@ -525,10 +509,8 @@ describe("app/projects/[id]/gantt/actions", () => {
       ]);
 
       expect(result.ok).toBe(true);
-      // 削除済みの a は書き換わっていない
       const [deleted] = await handle.db.select().from(tasks).where(eq(tasks.id, a.id));
       expect(deleted).toMatchObject({ startDate: "2026-08-01", endDate: "2026-08-03" });
-      // 生存している b は戻っている
       const [restored] = await handle.db.select().from(tasks).where(eq(tasks.id, b.id));
       expect(restored).toMatchObject({ startDate: "2026-08-04", endDate: "2026-08-06" });
     });
@@ -652,8 +634,6 @@ describe("app/projects/[id]/gantt/actions", () => {
     it("依存を削除できる", async () => {
       state.session = SESSION;
       await setupProjectWithChain();
-      // DBはテスト間で使い回されるため、テーブル全体ではなく今回作成した
-      // `projectId` に属する依存に絞って取得する。
       const [dependency] = await handle.db
         .select()
         .from(taskDependencies)
@@ -709,8 +689,7 @@ describe("app/projects/[id]/gantt/actions", () => {
         throw new Error("Failed to create other test dependency");
       }
 
-      // `projectId`（このブロック冒頭で作った依存関係のプロジェクト）を指定しつつ、
-      // 削除対象のIDだけ他プロジェクトの依存を渡す（Cursor Bugbot指摘のIDOR）。
+      // 自分が開いているプロジェクトを指定し、依存の ID だけ他プロジェクトのものを渡す（IDOR）。
       const result = await deleteDependencyAction(projectId, otherDependency.id);
 
       expect(result.ok).toBe(false);
@@ -721,15 +700,12 @@ describe("app/projects/[id]/gantt/actions", () => {
       expect(stillExists).toHaveLength(1);
     });
   });
-  /** 公開前セキュリティ監査の指摘に対する回帰テスト。 */
   describe("ランタイム入力検証（Server Action は公開エンドポイント）", () => {
     it("undo の changes が上限を超えると拒否し、DB を書き換えない", async () => {
       state.session = SESSION;
       const { a } = await setupProjectWithChain();
       const before = await handle.db.select().from(tasks).where(eq(tasks.id, a.id));
 
-      // 上限は 500。同じ id を並べた巨大な配列を1回 POST するだけで
-      // 「要素数 × 2 本」の SQL を発行できてしまうため、件数で止める。
       const payload = Array.from({ length: 501 }, () => ({
         id: a.id,
         before: { startDate: "2026-01-01", endDate: "2026-01-02" },
@@ -823,11 +799,7 @@ describe("app/projects/[id]/gantt/actions", () => {
       });
     });
 
-    /**
-     * 以前は `deleteDependencyAction` だけ `requireLogin` より前に DB を引いており、
-     * 未ログインでも「存在する ID なら『ログインが必要です』／存在しない ID なら
-     * 『依存が見つかりません』」と返り分けて ID の存在オラクルになっていた。
-     */
+    /** 返すメッセージが分かれると、その ID が存在するかを未ログインの相手に教えてしまう。 */
     it("未ログインなら、存在する依存でも存在しない依存でも同じメッセージを返す", async () => {
       const { a, b } = await setupProjectWithChain();
       const [dependency] = await handle.db

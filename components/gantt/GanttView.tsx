@@ -152,7 +152,6 @@ const INITIAL_VIEW: GanttViewState = {
 const SKIP_REASON_LABEL: Record<SkipReason, string> = {
   pinned: "ピン留めのため",
   deleted: "削除済みのため",
-  // サマリーは子から日付が決まるので伝播で動かさず、そこで枝を打ち切る（Issue #50）。
   summary: "サマリーのため",
 };
 
@@ -281,10 +280,8 @@ const GanttChart = memo(function GanttChart({
     api.exec("update-task", { id, task: saved, skipUndo: true });
   }
 
-  // 引数の `changes` はそのトースト（ドラッグ1回ぶん）の変更内容をクロージャで
-  // 直接受け取る。以前は共有の `pendingUndoRef`（最新1件のみ保持）を参照していたため、
-  // 複数のトーストが並んでいるときに古いトーストの「元に戻す」を押しても常に
-  // 最新のドラッグが取り消されてしまっていた（Cursor Bugbot指摘）。
+  // `changes` はそのトースト（ドラッグ1回分）の内容を引数で受け取る。共有の ref から読むと、
+  // 古いトーストの「元に戻す」で最新のドラッグが取り消されてしまう。
   async function handleUndo(changes: TaskChange[]) {
     const result = await callAction(() => undoDateChangesAction(projectId, changes));
     if (!result.ok) {
@@ -575,19 +572,13 @@ const GanttChart = memo(function GanttChart({
                     saved: { start: target.start, end: target.end ?? target.start },
                   });
                 }
-                // Shiftキーの押下状態は intercept 時点（ドラッグ確定の瞬間）でスナップ
-                // ショットを取る。キュー内で待機して実行が遅れる `applyDragChange` の
-                // 内部で都度 `shiftPressedRef.current` を読むと、キュー待機中にユーザーが
-                // Shiftを離した場合、決定D-08（Shiftドラッグは連動を切る）に反して
-                // 連動ONのまま確定してしまう（Cursor Bugbot指摘）。
+                // Shift の状態はドラッグを確定した瞬間に読む。`applyDragChange` はキューで待つことがあり、
+                // その間に Shift を離すと、連動を切る指定（決定 D-08）が失われる。
                 const bypassSync = shiftPressedRef.current;
-                // 前のドラッグ/Undoのサーバ確定を待ってから次を実行する（直列化、
-                // `enqueue` 定義部のコメント参照）。`applyDragChange` 自体は内部で全
-                // エラーを `notifications` に変換して握りつぶす設計だが、万一の例外で
-                // チェーンが途切れないよう `enqueue` 側で保険の catch をしている。
+                // 前の操作のサーバ確定を待ってから実行する（`enqueue` のコメント参照）。
                 enqueue(() => applyDragChange(taskId, diff, action, bypassSync));
 
-                return true; // 楽観的にローカル反映を許可し、結果はサーバ確定後に上書きする。
+                return true;
               });
 
               api.intercept("add-link", (ev) => {

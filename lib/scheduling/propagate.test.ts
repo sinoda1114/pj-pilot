@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { aggregateSummaryValues, moveTask, resizeTaskEnd, wouldCreateCycle } from "./propagate";
 import type { Dependency, ScheduleTask } from "./types";
 
-/** テスト用のタスクを簡潔に組み立てるヘルパー。指定しない項目は無害な既定値にする。 */
 function task(overrides: Partial<ScheduleTask> & Pick<ScheduleTask, "id">): ScheduleTask {
   return {
     parentId: null,
@@ -64,8 +63,7 @@ describe("moveTask", () => {
     expect(byId.B?.after).toEqual({ startDate: "2026-08-09", endDate: "2026-08-11" });
     expect(byId.C?.after).toEqual({ startDate: "2026-08-13", endDate: "2026-08-15" });
 
-    // ギャップ（A終了→B開始、B終了→C開始）が保たれていること
-    expect(byId.B?.before.startDate).not.toBe(byId.B?.after.startDate); // 動いたことの前提確認
+    expect(byId.B?.before.startDate).not.toBe(byId.B?.after.startDate);
   });
 
   it("T-3: 直列 A→B→C、A を -2（前倒し）すると B, C も -2 動く", () => {
@@ -208,10 +206,8 @@ describe("moveTask", () => {
     });
 
     const byId = Object.fromEntries(result.changes.map((c) => [c.id, c]));
-    // A: 08-08 〜 08-10, B(後続): 08-11 〜 08-13 のはず
     expect(byId.A?.after).toEqual({ startDate: "2026-08-08", endDate: "2026-08-10" });
     expect(byId.B?.after).toEqual({ startDate: "2026-08-11", endDate: "2026-08-13" });
-    // 親 summary は子の min(start)/max(end) で再計算される
     expect(byId.P?.after).toEqual({ startDate: "2026-08-08", endDate: "2026-08-13" });
   });
 
@@ -237,7 +233,6 @@ describe("moveTask", () => {
     });
 
     expect(result.changes.map((c) => c.id)).toEqual(["C1"]);
-    // 日付は変わらないが、進捗・工数の再集計対象としては親を返す。
     expect(result.summaryUpdates.map((s) => s.id)).toEqual(["P"]);
   });
 
@@ -372,7 +367,6 @@ describe("moveTask", () => {
       }),
     ];
 
-    // B 自身を動かし、親 P の再集計をトリガーする
     const result = moveTask({
       taskId: "B",
       deltaDays: 1,
@@ -448,9 +442,7 @@ describe("resizeTaskEnd", () => {
     });
 
     const byId = Object.fromEntries(result.changes.map((c) => [c.id, c]));
-    // A は start はそのまま、end だけ +3
     expect(byId.A?.after).toEqual({ startDate: "2026-08-03", endDate: "2026-08-08" });
-    // B は後続としてまるごと +3 平行移動
     expect(byId.B?.after).toEqual({ startDate: "2026-08-09", endDate: "2026-08-11" });
   });
 });
@@ -471,7 +463,6 @@ describe("resizeTaskEnd: 異常系", () => {
 
 describe("wouldCreateCycle", () => {
   it("T-10: 追加するとサイクルになる依存は検出される", () => {
-    // 既存: A→B→C。ここに C→A を足すとサイクルになる
     const dependencies = [dep("A", "B"), dep("B", "C")];
     expect(wouldCreateCycle(dependencies, "C", "A")).toBe(true);
   });
@@ -486,9 +477,7 @@ describe("wouldCreateCycle", () => {
     // 訪問済み判定が無いと、合流の多いグラフで探索が指数的に膨らむ。
     const dependencies = [dep("A", "B"), dep("A", "C"), dep("B", "D"), dep("C", "D")];
 
-    // Z→A は既存の依存グラフのどこにも戻らないためサイクルにならない。
     expect(wouldCreateCycle(dependencies, "Z", "A")).toBe(false);
-    // 一方 D→A はサイクル（A→B→D→A）になる。
     expect(wouldCreateCycle(dependencies, "D", "A")).toBe(true);
   });
 
@@ -511,11 +500,9 @@ describe("moveTask: 性能回帰検知", () => {
         }),
       );
     }
-    // 直列の鎖
     for (let i = 0; i < 99; i++) {
       dependencies.push(dep(`T${i}`, `T${i + 1}`));
     }
-    // さらに分岐を追加して 200 本弱にする
     for (let i = 0; i < 99; i++) {
       const branchTarget = (i + 2) % 100;
       dependencies.push(dep(`T${i}`, `T${branchTarget}`));
@@ -538,7 +525,6 @@ describe("moveTask: 性能回帰検知", () => {
 
 describe("moveTask: 不整合データへの防御", () => {
   it("parentId が循環していてもスタックオーバーフローせず完了する", () => {
-    // データ不整合（本来はアプリ層で作れないはずの循環）を想定した回帰テスト。
     const tasks = [
       task({ id: "A", parentId: "B", startDate: "2026-08-03", endDate: "2026-08-05" }),
       task({ id: "B", parentId: "A", startDate: "2026-08-03", endDate: "2026-08-05" }),
@@ -597,7 +583,6 @@ describe("aggregateSummaryValues", () => {
   });
 
   it("estimatedHours が null の子は集計 0・加重 1 として扱う", () => {
-    // 見積無し(null)の子2件: 工数合計には入らないが、進捗は均等加重で平均される
     const result = aggregateSummaryValues([
       { progress: 100, estimatedHours: null, actualHours: null },
       { progress: 0, estimatedHours: null, actualHours: null },
@@ -646,16 +631,6 @@ describe("aggregateSummaryValues: 境界値（Devin Review指摘の反映）", (
 });
 
 describe("moveTask: サマリーは依存で動かさない（Issue #50）", () => {
-  /**
-   * サマリーの日付は子から導出するのが正（決定 D-11）。にもかかわらず依存の後続として
-   * Δ シフトしていたため、子が動かない場合にサマリーだけがズレて永続化され、
-   * その後に子を1日でも動かすと再集計が走って**利用者が触っていない行が勝手に元へ戻る**
-   * という挙動になっていた（実測: 08-01〜08-20 → 08-13〜07-16 → 08-01〜08-20）。
-   *
-   * サマリーには Δ を適用せず、`skipped` にも入れない（ピン留め・削除済みと違い
-   * 「動かせなかった」のではなく「動かす対象ではない」ため）。ただし**枝は打ち切らない**。
-   * サマリーの先にある後続タスクは通常どおり動かす。
-   */
   it("依存の後続がサマリーなら日付を動かさない", () => {
     const tasks = [
       task({ id: "X", startDate: "2026-01-01", endDate: "2026-01-05" }),
@@ -677,10 +652,6 @@ describe("moveTask: サマリーは依存で動かさない（Issue #50）", () 
   });
 
   it("サマリーで枝を打ち切る（動かない先行の後続だけを動かして順序を壊さない）", () => {
-    // ピン留め・削除済みと同じ理由。サマリーが動かないのに後続だけ動かすと、
-    // FS（先行が終わってから後続を開始）の順序が壊れる。実測では X→S→Z で
-    // X を -10 日動かすと、S が 08-05〜08-20 のままなのに Z が 08-12 始まりになり、
-    // S の終了より前に Z が始まっていた。
     const tasks = [
       task({ id: "X", startDate: "2026-08-01", endDate: "2026-08-03" }),
       task({ id: "S", type: "summary", startDate: "2026-08-05", endDate: "2026-08-20" }),
@@ -697,7 +668,6 @@ describe("moveTask: サマリーは依存で動かさない（Issue #50）", () 
     });
 
     expect(result.changes.map((c) => c.id)).toEqual(["X"]);
-    // 打ち切った理由は利用者に伝える（トーストに出す）
     expect(result.skipped).toEqual([{ id: "S", reason: "summary" }]);
   });
 
@@ -715,22 +685,11 @@ describe("moveTask: サマリーは依存で動かさない（Issue #50）", () 
       dependencySyncEnabled: true,
     });
 
-    // 子から日付を導出する仕組みが無いため、止めると Gantt から日付を変える
-    // 手段が無くなる。サマリーとは扱いを分ける。
     expect(result.changes.map((c) => c.id).sort()).toEqual(["M", "X"]);
   });
 });
 
 describe("moveTask: type が summary でない祖先は書き換えない（Issue #51）", () => {
-  /**
-   * 再集計の対象選択を `lib/tasks/summary.ts` と揃えるための回帰テスト。
-   *
-   * `summary.ts`（タスク CRUD 経由の再集計）は `ancestor.type !== "summary"` の祖先を
-   * 書き換えない。一方こちらは型を見ずに全祖先を再集計していたため、WBS で
-   * インデントして子を持っただけの通常タスク（`indentTask` は親の `type` を変えない。
-   * そもそも `type: "summary"` を設定する本番経路が存在しない）に対して、
-   * **無関係なタスクをドラッグしただけで日付・進捗・工数が上書き**されていた。
-   */
   function buildPlainParentCase() {
     const tasks = [
       task({ id: "X", startDate: "2026-01-01", endDate: "2026-01-05" }),
@@ -758,7 +717,6 @@ describe("moveTask: type が summary でない祖先は書き換えない（Issu
     const result = buildPlainParentCase();
 
     expect(result.changes.find((c) => c.id === "P")).toBeUndefined();
-    // 子と操作対象は通常どおり動く
     expect(result.changes.map((c) => c.id).sort()).toEqual(["C1", "X"]);
   });
 
@@ -769,11 +727,6 @@ describe("moveTask: type が summary でない祖先は書き換えない（Issu
   });
 
   it("論理削除済みの子は summary の集計に混ざらない", () => {
-    // 伝播ロジックには削除済みタスクも渡ってくる（`listAllTasksByProject` は
-    // 削除済みを含む。後続が削除済みかを見て枝を打ち切るために必要）。
-    // 一方 `lib/tasks/summary.ts` は `listActiveChildren`（生存のみ）で集計するため、
-    // ここで削除済みの子を混ぜると2経路の結果が食い違い、ドラッグと「元に戻す」で
-    // 同じ summary の日付・工数が行き来してしまう。
     const tasks = [
       task({ id: "X", startDate: "2026-01-01", endDate: "2026-01-05" }),
       task({ id: "S", type: "summary", startDate: "2026-02-01", endDate: "2026-02-10" }),
@@ -816,7 +769,6 @@ describe("moveTask: type が summary でない祖先は書き換えない（Issu
   });
 
   it("type が summary の祖先は従来どおり再集計される", () => {
-    // 上のガードで summary まで巻き添えにしていないことを固定する。
     const tasks = [
       task({ id: "X", startDate: "2026-01-01", endDate: "2026-01-05" }),
       task({
@@ -945,12 +897,6 @@ describe("moveTask: 同一タスクが「Δシフト対象」と「変更され�
   });
 });
 
-/**
- * 論理削除済みのサマリー自身を再集計しない（公開前セキュリティ監査 / リスク R-9）。
- *
- * 子側には `!c.isDeleted` フィルタがあったのに、サマリー自身の生存は見ていなかった。
- * 対になる `lib/tasks/summary.ts` は除外しており、非対称だった。
- */
 describe("再集計は論理削除済みのサマリーを対象にしない", () => {
   it("削除済みサマリーは changes にも summaryUpdates にも現れない", () => {
     const tasks = [

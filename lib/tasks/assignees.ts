@@ -1,13 +1,4 @@
-/**
- * タスクへの複数担当者の割り当て（M2 #17 のうち UI に依存しない部分）。
- *
- * `MultiSelect` は「選択済み一覧」を確定値として onChange するのが自然なため、
- * 個別の assign/unassign ではなく `setTaskAssignees` で希望する担当者一覧を
- * まるごと置き換える API にしてある。
- *
- * userId には認証テーブル追加まで FK 制約が無い（lib/db/schema/app.ts 参照）ため、
- * ここでも実在チェックはしない。
- */
+/** 担当者は自由入力のラベルなので、`user` に実在するかは確かめない（lib/db/schema/app.ts 参照）。 */
 
 import { and, eq, inArray } from "drizzle-orm";
 import { requireLogin } from "../auth/authz";
@@ -31,7 +22,6 @@ export async function listAssigneesByTaskId(
   return assigneesByTaskId;
 }
 
-/** 指定した `userIds` を唯一の担当者一覧にする（無い分は追加、余分は削除）。 */
 export async function setTaskAssignees(
   db: Db,
   session: AuthSession | null,
@@ -45,7 +35,6 @@ export async function setTaskAssignees(
     throw new NotFoundError("タスクが見つかりません");
   }
 
-  // 重複した userId が渡されても実質的な担当者一覧は変わらないため、正規化しておく。
   const desiredSet = new Set(userIds);
 
   await db.transaction(async (tx) => {

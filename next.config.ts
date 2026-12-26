@@ -3,14 +3,9 @@ import type { NextConfig } from "next";
 /**
  * 全レスポンスに付けるセキュリティヘッダー。
  *
- * 追加の経緯: 公開前のセキュリティ監査で「ヘッダーが1つも返っていない」ことを
- * `curl -D -` で実測した（`X-Powered-By: Next.js` だけが返る状態だった）。
- *
- * 特に効くのがクリックジャッキング対策。Next.js の Server Action は Origin/Host の
- * 一致検証を持つが、**iframe 内からのリクエストは正規の Origin になるためこの検証を
- * 素通りする**。埋め込みを禁止しないと、ログイン済みの利用者に透明レイヤ越しで
- * 「プロジェクト削除」を踏ませられる。`X-Frame-Options` と CSP の `frame-ancestors`
- * を両方置くのは、前者しか解釈しない古い環境を落とさないため。
+ * Server Action の Origin 検証は iframe 内からのリクエストを素通りさせるため、埋め込みを
+ * 禁止しないとクリックジャッキングで「プロジェクト削除」を踏ませられる。`X-Frame-Options` と
+ * CSP の `frame-ancestors` を両方置くのは、前者しか解釈しない古い環境のため。
  */
 const SECURITY_HEADERS = [
   { key: "X-Frame-Options", value: "DENY" },
@@ -68,8 +63,6 @@ const nextConfig: NextConfig = {
   // このリポジトリの CLAUDE.md はユーザーが管理するクラウドセッション運用ルールのため、
   // ビルドツール側から書き換えさせない。
   agentRules: false,
-  // `X-Powered-By: Next.js` を返さない。フレームワークとバージョン帯を
-  // 攻撃者に無償で開示する必要はない。
   poweredByHeader: false,
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];

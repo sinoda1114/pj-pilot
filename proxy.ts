@@ -1,16 +1,8 @@
 /**
- * `/projects` 配下への未ログインアクセスを `/sign-in` へ振り向ける
- * 軽量チェック（Cookieの有無だけを見る。DBアクセスは行わない）。
+ * 未ログインのアクセスを `/sign-in` へ振り向ける軽量チェック。Cookie の有無だけを見る。
  *
- * これは「入り口での大半のケースの足切り」であり、正式な検証
- * （ドメイン制限の再チェックを含む）は引き続き各ページの
- * `requireLogin(await getSession())` が担う（多層防御。`lib/auth/session.ts`
- * 参照）。Cookieが有効に見えても実際のセッションが無効/期限切れ/ドメイン
- * 制限に反する場合は、ページ側で `UnauthorizedError` となり `app/error.tsx`
- * が受け止める。
- *
- * Next.js 16 で `middleware.ts` は非推奨になり `proxy.ts`（エクスポート名も
- * `proxy`）に置き換えられた（実機ビルドで非推奨警告を確認済み）。
+ * 正式な検証（ドメイン制限を含む）は各ページの `requireLogin(await getSession())` が担い、
+ * そこで弾かれたものは `app/error.tsx` が受け止める。
  */
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";

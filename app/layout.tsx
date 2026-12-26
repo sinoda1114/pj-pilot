@@ -37,16 +37,9 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // ヘッダーの表示専用（名前/email）。`getSession()` が返す `AuthSession` は
-  // `userId` のみのため、表示情報が必要なここだけ生セッションを直接見る
-  // （`lib/auth/session.ts` 参照）。
-  //
-  // ただし**出すかどうか**の判定は `getSession()`（ドメイン制限チェック済み）で行う。
-  // `getFullSession()` だけで判定していたときは、`ALLOWED_EMAIL_DOMAINS` から外れた
-  // ユーザーにも氏名・メールとナビが表示され、「ログインできているのに何を押しても
-  // エラー」という状態になっていた（監査で実測）。他人のデータは出ないので
-  // 情報漏洩ではないが、防御線の外にいることが画面から分からないのは避ける。
-  // どちらも React の `cache()` 越しなので、2回呼んでも DB アクセスは増えない。
+  // 表示用の名前とメールは `getFullSession()` から取るが、出すかどうかは `getSession()`
+  // （ドメイン制限を確認済み）で決める。`getFullSession()` だけで決めると、許可から外れた利用者にも
+  // ナビが表示され、何を押してもエラーになる。どちらも `cache()` 越しなので DB アクセスは増えない。
   const session = await getSession();
   const fullSession = session ? await getFullSession() : null;
 
@@ -69,8 +62,6 @@ export default async function RootLayout({
                       style={{ flexShrink: 0 }}
                     >
                       <Text fw={700}>pj-pilot</Text>
-                      {/* ログイン済みのときだけ出す。未ログインでは押しても
-                          サインインへ飛ばされるだけで、導線として意味がないため。 */}
                       {/*
                         Mantine の polymorphic な `component` prop に next/link の Link を
                         直接渡すと、Server Component（このファイル）から Client Component

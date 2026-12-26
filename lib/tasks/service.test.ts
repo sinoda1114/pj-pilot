@@ -50,13 +50,6 @@ describe("tasks/service", () => {
       ).rejects.toThrow(UnauthorizedError);
     });
 
-    /**
-     * Issue #55: 画面の「新規タスク作成」は `boardOrder` を渡さないため、
-     * 採番しないと全タスクが既定値 0 のまま作られる。すると
-     *   - カンバンの初期表示順が id（cuid2）依存になり、作成順にならない
-     *   - `board_order` の正規化が崩れ、並び替えの前提が最初から成立しない
-     * の2つが起きる。移動先の列の末尾に採番する。
-     */
     it("boardOrder を指定しない場合、同じ status 列の末尾に採番される", async () => {
       const first = await createTask(handle.db, SESSION, projectId, {
         title: "1件目",
@@ -68,7 +61,6 @@ describe("tasks/service", () => {
         startDate: "2026-08-01",
         endDate: "2026-08-05",
       });
-      // 別の列は独立して 0 から始まる
       const done = await createTask(handle.db, SESSION, projectId, {
         title: "完了列の1件目",
         startDate: "2026-08-01",
@@ -99,9 +91,6 @@ describe("tasks/service", () => {
     });
 
     it("列に欠番や大きい値があっても、必ず末尾に採番される", async () => {
-      // Drawer でステータスを変えると board_order は移動元の値のまま持ち込まれるため、
-      // 列の中に「件数より大きい値」が残ることがある。件数で採番すると既存行の前に
-      // 割り込んでしまう。
       await handle.db.insert(tasks).values({
         projectId,
         title: "既存",
@@ -217,11 +206,6 @@ describe("tasks/service", () => {
       ).rejects.toThrow(ValidationError);
     });
 
-    /**
-     * Issue #59: 決定 D-11 の集計（日付・進捗・工数の親への積み上げ）は
-     * `type === "summary"` の行しか処理しない。子を作った時点で親に印を
-     * 付けないと、集計が静かに効かなくなる。
-     */
     it("parentId を指定して作成すると、親が summary になる", async () => {
       const parent = await createTask(handle.db, SESSION, projectId, {
         title: "親",
@@ -354,8 +338,6 @@ describe("tasks/service", () => {
       const updated = await updateTask(handle.db, SESSION, task.id, { boardOrder: 3 });
 
       expect(updated.boardOrder).toBe(3);
-      // sortOrder（WBS階層の表示順）は別の軸。boardOrder を動かしても影響しない
-      // （決定 P2-03: 共用すると Gantt 側の並びが壊れるため列を分けている）。
       expect(updated.sortOrder).toBe(task.sortOrder);
     });
 
@@ -378,7 +360,6 @@ describe("tasks/service", () => {
         endDate: "2026-08-10",
       });
 
-      // 開始日だけを終了日より後にしようとするとエラー
       await expect(
         updateTask(handle.db, SESSION, task.id, { startDate: "2026-08-11" }),
       ).rejects.toThrow(ValidationError);
@@ -471,9 +452,6 @@ describe("tasks/service", () => {
     });
 
     it("子を持つタスクでも、子孫でない別のタスクの下へは付け替えできる（循環チェックの偽陽性防止）", async () => {
-      // 循環チェック（isDescendantOf）が「子孫を親にする」以外まで巻き込んで
-      // 拒否してしまうと、正常な階層編集ができなくなる。子を持つタスクを
-      // 無関係な別枝へ移せることを確認する。
       const movingParent = await createTask(handle.db, SESSION, projectId, {
         title: "移動する親",
         startDate: "2026-08-01",
@@ -496,7 +474,6 @@ describe("tasks/service", () => {
       });
 
       expect(updated.parentId).toBe(newParent.id);
-      // 子は移動した親の下のまま（巻き添えで動いていない）。
       expect((await getTask(handle.db, SESSION, child.id)).parentId).toBe(movingParent.id);
     });
 
@@ -569,11 +546,6 @@ describe("tasks/service", () => {
     });
   });
 
-  /**
-   * Issue #59: 親を付け替えると新旧2つの親の `type` が同時に動く。片方でも
-   * 漏れると「子が居るのに task（集計されない）」か「子が0件なのに summary
-   * （カンバン・ダッシュボードから消え、Gantt でも動かせない）」が残る。
-   */
   describe("updateTask による summary の付け外し", () => {
     async function createRootTask(title: string) {
       return createTask(handle.db, SESSION, projectId, {

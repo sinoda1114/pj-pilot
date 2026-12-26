@@ -1,8 +1,3 @@
-/**
- * DB のタスク/依存関係の行を、`propagate.ts` が扱う `ScheduleTask`/`Dependency`
- * （DB非依存の最小限の型、`lib/scheduling/types.ts`）に変換するアダプタ。
- */
-
 import type { Dependency, ScheduleTask, TaskType } from "./types";
 
 export interface DbTaskForScheduling {

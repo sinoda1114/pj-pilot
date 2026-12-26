@@ -1,18 +1,9 @@
 "use client";
 
 /**
- * カンバンボードのクライアント側（Phase 2 M8 #42・#43）。
- *
- * dnd-kit（`@dnd-kit/core` + `@dnd-kit/sortable`）で列間の移動と列内の並び替えを行う。
- * ドロップ確定でローカル state を先に更新（楽観更新）し、Server Action が失敗したら
- * 元に戻して通知する。
- *
- * 並び替えの計算は `lib/board/order.ts` の純粋関数を使い、ここでは再実装しない。
+ * 並び替えと絞り込みは `lib/board/` の純粋関数を使い、ここでは再実装しない。
  * サーバー側（`lib/board/service.ts`）と同じ関数を通すことで、楽観更新の結果と
  * サーバーの確定結果がずれないようにする。
- *
- * 絞り込み（優先度・担当者）の判定も `lib/board/filter.ts` の純粋関数に寄せてある。
- * ここで持つのは「選択された値の state」と「その結果をどう描画するか」だけ。
  */
 
 import {
@@ -87,10 +78,6 @@ const PRIORITY_COLORS: Record<Priority, string> = {
   urgent: "red",
 };
 
-/**
- * 絞り込みの選択肢に出す優先度。低→緊急の順に並べる。
- * 値は DB の enum のまま持ち、表示だけ `priorityLabel()` の日本語にする（決定 D-17）。
- */
 const PRIORITY_VALUES = ["low", "medium", "high", "urgent"] as const satisfies readonly Priority[];
 
 /** 列の最小幅。4列が入りきらない画面幅では、この幅を保ったまま横スクロールさせる。 */
@@ -108,27 +95,16 @@ export function BoardClient({
   assigneesByTaskId,
 }: BoardClientProps) {
   const router = useRouter();
-  // 楽観更新のためにサーバーから渡された一覧をローカルに持つ。
-  // 保存が成功したら router.refresh() でサーバー側を取り直し、失敗したらここを巻き戻す。
   const [tasks, setTasks] = useState<Task[]>(initialTasks);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
 
-  // `router.refresh()` で Server Component が再実行されると新しい `initialTasks` が
-  // props で降ってくる。ローカル state をそれに追随させないと、DB は更新済みなのに
-  // カードが古い内容（Drawer で変更する前のタイトル等）のまま残る
-  // （Cursor Bugbot の指摘。E2E で実際に再現してから修正した）。
+  // `router.refresh()` で届く新しい `initialTasks` にローカル state を追随させる。
+  // しないと、Drawer で変えたタイトルなどが古いまま残る。
+  // useEffect ではなく描画中に調整するのは、古い内容が一度描画されてちらつくのを避けるため。
   //
-  // useEffect ではなく描画中に調整するのは React 公式が推奨する形
-  // （"You Might Not Need an Effect" の「props が変わったときに state を調整する」）。
-  // useEffect だと一度古い内容で描画してから上書きすることになり、ちらつく。
-  // Server Component は再実行のたびに新しい配列を返すため、参照比較で判定できる。
-  //
-  // ただし**移動の確定待ちの間は同期しない**。連続してドラッグしたとき、前の移動の
-  // router.refresh() が後の移動の確定より先に着地することがあり、そのまま同期すると
-  // 楽観更新が「移動前のサーバー状態」で上書きされてカードが一瞬戻る
-  // （Cursor Bugbot の2回目の指摘。上の同期を入れたことで生まれた競合）。
-  // 確定待ちが 0 に戻った時点で再描画が走り、そのとき最新の props と同期される。
+  // 確定待ちの移動がある間は同期しない。前の移動の refresh が後の移動の確定より先に届くと、
+  // 楽観更新が移動前の状態で上書きされ、カードが一瞬戻る。
   const [pendingMoveCount, setPendingMoveCount] = useState(0);
   // 移動を重ねると「直前の並び」は未保存の並びになるため、巻き戻し先を別に持つ。
   const savedTasksRef = useRef<Task[]>(initialTasks);
@@ -151,18 +127,14 @@ export function BoardClient({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  // 絞り込み条件。既存のタスク一覧（TasksPageClient.tsx）と同じくローカル state で持ち、
-  // URL には載せない。
   const [priorityFilter, setPriorityFilter] = useState<string[]>([]);
   const [assigneeFilter, setAssigneeFilter] = useState<string[]>([]);
 
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
 
   /**
-   * 列ごとの id 配列。board_order 昇順（サーバーの並びをそのまま保持している）。
-   *
-   * **絞り込みの影響を受けない「その列の全タスク」**であることが重要。
-   * D&D の `toIndex` はここから算出する（`handleDragEnd` のコメント参照）。
+   * 絞り込みの影響を受けない「その列の全タスク」の id。D&D の位置はここから求める
+   * （`handleDragEnd` のコメント参照）。
    */
   const columns = useMemo(() => {
     const result = {} as Record<BoardStatus, string[]>;
@@ -178,18 +150,12 @@ export function BoardClient({
   );
   const filtering = isBoardFilterActive(criteria);
 
-  /** 絞り込みを通過したタスク。件数表示にも使う。 */
   const visibleTasks = useMemo(
     () => filterBoardTasks(tasks, criteria, assigneesByTaskId),
     [tasks, criteria, assigneesByTaskId],
   );
 
-  /**
-   * 実際に描画する列ごとの id 配列（＝絞り込み後）。
-   *
-   * `columns` とは**別に**持つ。描画とバッジの件数はこちらを使い、
-   * D&D の位置計算は `columns`（全件）だけを使う、という分担にしている。
-   */
+  /** 絞り込み後の id。描画と件数バッジだけに使い、D&D の位置計算には使わない。 */
   const visibleColumns = useMemo(() => {
     const visibleIds = new Set(visibleTasks.map((task) => task.id));
     const result = {} as Record<BoardStatus, string[]>;
@@ -199,7 +165,6 @@ export function BoardClient({
     return result;
   }, [columns, visibleTasks]);
 
-  /** 担当者の選択肢。そのプロジェクトのタスクに実際に割り当てられている人だけを出す。 */
   const assigneeOptions = useMemo(
     () => [
       { value: UNASSIGNED_ASSIGNEE, label: "担当者なし" },
@@ -216,7 +181,6 @@ export function BoardClient({
     setAssigneeFilter([]);
   }
 
-  /** ドロップ先の列を求める。カードの上に落ちた場合はそのカードが属する列を使う。 */
   function resolveTargetColumn(overId: string): BoardStatus | null {
     if ((BOARD_STATUSES as readonly string[]).includes(overId)) {
       return overId as BoardStatus;
@@ -224,7 +188,6 @@ export function BoardClient({
     return tasksById.get(overId)?.status ?? null;
   }
 
-  /** ローカル state を、指定した列の並びで作り直す。 */
   function applyColumnOrder(
     current: Task[],
     updates: { status: BoardStatus; ids: string[] }[],
@@ -360,16 +323,11 @@ export function BoardClient({
           並んで見えてしまうため。
         */}
         {/*
-          両方の MultiSelect に `searchable` を付けて挙動を揃えている。
-          Mantine の MultiSelect は `searchable` でないと、値を選んだ時点で内側の
-          入力欄が `data-type="hidden"`（幅0）になる。するとラッパーがクリックを
-          横取りして「2つ目の値を選ぶために開き直す」操作ができなくなる
-          （実際に E2E で踏んで特定した）。優先度は4件しかなく検索の実益は薄いが、
-          担当者側と同じ操作感になり、選択後も開き直せる利点のほうが大きい。
+          どちらの MultiSelect にも `searchable` を付ける。付けないと、値を選んだ時点で入力欄の幅が
+          0 になり、2つ目を選ぶために開き直せなくなる。
 
-          E2E 用の `data-testid` は外側の div に付ける。Mantine は `data-testid` を
-          内側の input へ転送してしまい、`getByLabel` は展開後の listbox にも
-          aria-labelledby で紐づいて2要素に一致するため、どちらも掴み手として不安定。
+          `data-testid` は外側の div に付ける。Mantine は内側の input へ転送し、`getByLabel` は
+          展開後の listbox にも一致するため、どちらも E2E の掴み手として不安定。
         */}
         <div data-testid="board-filter-priority">
           <MultiSelect
@@ -477,7 +435,6 @@ function BoardColumn({
   onCardClick,
 }: {
   status: BoardStatus;
-  /** 絞り込み後の id 配列。件数バッジもこの長さを出す。 */
   taskIds: string[];
   tasksById: Map<string, Task>;
   assigneesByTaskId: Record<string, string[]>;
@@ -559,7 +516,6 @@ function SortableTaskCard({
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
-        // ドラッグ中の実体は DragOverlay 側に出すので、元の位置は薄く残す。
         opacity: isDragging ? 0.4 : 1,
         // 長押しでドラッグを始めるため、文字の選択と iOS のメニューを出さない。
         userSelect: "none",

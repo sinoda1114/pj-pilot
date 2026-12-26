@@ -1,10 +1,4 @@
-/**
- * タスク CRUD のビジネスロジック（M2 #14）。
- *
- * 削除・復元は lib/tasks/deletion.ts に分離してある（M1 #9b）。
- * 決定 D-15: タスクの編集・削除は全ログインユーザーに開いているため、
- * lib/projects/service.ts と異なり owner チェックは行わない。
- */
+/** タスクの編集・削除は全ログインユーザーに開いているため、owner は確かめない（決定 D-15）。 */
 
 import { eq, type InferInsertModel } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
@@ -62,14 +56,9 @@ export type UpdateTaskInput = Partial<
 >;
 
 /**
- * ユーザーが編集してよいカラムの許可リスト。`projectId` / `id` / `deletedAt` /
- * `createdAt` / `updatedAt` は含めない。
- *
- * `input` をそのまま `.values()`/`.set()` に渡さずここを通すのは、
- * `CreateTaskInput`/`UpdateTaskInput` がコンパイル時の型でしかなく、将来
- * Server Action がランタイム検証（zod等）を省略して生の入力をそのまま渡した場合、
- * 型に無い `projectId` や `deletedAt` を紛れ込ませて上書きされるマスアサインメントを
- * 防ぐため（セキュリティレビュー指摘）。
+ * ユーザーが編集してよいカラムの許可リスト。型は実行時には消えるため、`input` をそのまま
+ * `.values()`/`.set()` に渡すと、`projectId` や `deletedAt` を紛れ込ませて上書きできてしまう
+ * （マスアサインメント対策）。
  */
 const EDITABLE_TASK_FIELDS = [
   "title",
@@ -84,8 +73,6 @@ const EDITABLE_TASK_FIELDS = [
   "actualHours",
   "isPinned",
   "sortOrder",
-  // カンバンの列内の表示順（Phase 2 §4.4）。この配列に入れないと updateTask 経由では
-  // 一切書き込めない（マスアサインメント防止の許可リストのため）。
   "boardOrder",
 ] as const;
 
@@ -134,18 +121,11 @@ export async function getTask(
 /**
  * 指定した status 列の末尾に置くための `board_order` を返す（列が空なら 0）。
  *
- * **件数ではなく `max + 1`** を使う。列の `board_order` は必ずしも 0..n-1 に
- * 整っていないため（Drawer でステータスを変えると移動元の値をそのまま持ち込むので、
- * 件数より大きい値が残ることがある）、件数で採番すると既存行の前に割り込む。
- * 実測: `board_order = 7` の行が1件ある列に追加すると、件数方式では 1 になり
- * 新しいタスクが既存行より前に表示される。
+ * 件数ではなく `max + 1` を使う。Drawer でステータスを変えると移動元の値を持ち込むため、
+ * 件数で採番すると既存の行の前に割り込むことがある。
  *
- * `listActiveBoardTasksByProject` は `type='task'` の生存タスクだけを返すので、
- * 削除済み・サマリー・マイルストーンは採番に影響しない（カンバンに出ないため）。
- *
- * 呼び出し元（`createTask`）のトランザクション内で使う前提。libSQL は書き込み
- * トランザクションを直列化するため、採番と INSERT の間に別リクエストが割り込んで
- * 同じ値が2件出ることはない。
+ * `createTask` のトランザクション内で使うこと。採番と INSERT の間に割り込まれると、
+ * 同じ値が2件できる。
  */
 async function nextBoardOrder(db: Db, projectId: string, status: string): Promise<number> {
   const boardTasks = await listActiveBoardTasksByProject(db, projectId);
@@ -192,16 +172,11 @@ export async function createTask(
     const [task] = await tx
       .insert(tasks)
       .values({
-        // `boardOrder` 未指定なら、移動先の列の末尾に採番する。
-        // 既定値 0 のままだと、画面から作ったタスクが全て 0 になり
-        //   - カンバンの初期表示順が id（cuid2。作成順ではない）依存になる
-        //   - `board_order` が正規化されず、並び替えの前提が最初から崩れる（Issue #55）
-        // の2つが起きる。`pickEditableTaskFields` より前に置いて、明示指定があれば
-        // そちらで上書きされるようにする。
+        // 既定値の 0 のままだと、カンバンの並びが id（作成順ではない）に依存する（Issue #55）。
+        // `pickEditableTaskFields` より前に置き、明示された値があればそちらで上書きする。
         boardOrder: await nextBoardOrder(tx, projectId, input.status ?? "todo"),
         ...pickEditableTaskFields(input),
-        // 必須列は CreateTaskInput の型で保証されているのを明示的にも保つ
-        // （pickEditableTaskFields の戻り値は update 側と共通化するため Partial 型）。
+        // `pickEditableTaskFields` の戻り値は Partial 型なので、必須列はここで明示する。
         title: input.title,
         startDate: input.startDate,
         endDate: input.endDate,
@@ -272,15 +247,10 @@ export async function updateTask(
       throw new Error("タスクの更新に失敗しました");
     }
 
-    // 親が実際に変わったときだけ印を付け替える（Issue #59）。`input.parentId` の
-    // 有無ではなく更新後の実値と比較するのは、同じ親を指定し直しただけの更新で
-    // 余計な UPDATE を撃たないため（`updatedAt` は `$onUpdate` で毎回動く）。
+    // 親が実際に変わったときだけ付け替える（Issue #59）。同じ親を指定し直しただけの更新で、
+    // 余計な UPDATE を発行しないため。
     if (updated.parentId !== existing.parentId) {
-      // 新しい親は子を持つようになったので summary に。ルート直下へ移した場合
-      // （`parentId: null`）は `markAsSummary` 側が no-op になる。
       await markAsSummary(tx, updated.parentId);
-      // 元の親は最後の子が抜けたなら `task` に戻す。他に子が残っていれば
-      // `unmarkSummaryIfChildless` 側で何もしない。
       await unmarkSummaryIfChildless(tx, existing.parentId);
     }
 
@@ -302,13 +272,7 @@ function assertValidDateRange(startDate: string, endDate: string): void {
  * 論理削除済みの枝も含めて全体を見る必要があるため、queries.ts の生存フィルタ付き
  * ヘルパーは使わずここで直接たどる（`lib/scheduling/propagate.ts` と同じ visited 方針）。
  */
-async function isDescendantOf(
-  // `updateTask` のトランザクション内から呼ぶため、`LibSQLDatabase` ではなく
-  // `tx` とも共通の基底型で受ける（`lib/db/queries.ts` の `Db` の注記と同じ理由）。
-  db: Db,
-  ancestorId: string,
-  candidateId: string,
-): Promise<boolean> {
+async function isDescendantOf(db: Db, ancestorId: string, candidateId: string): Promise<boolean> {
   const visited = new Set<string>([ancestorId]);
   const queue = [ancestorId];
 

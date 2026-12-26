@@ -1,10 +1,5 @@
 "use client";
 
-/**
- * プロジェクト設定画面のクライアント側（M5 #29）。依存連動のON/OFFトグルのみを扱う。
- * `Switch` の変更を即座に `updateProjectAction` へ送る楽観的UI（保存ボタンを挟まない）。
- * 決定D-08/§6: 編集自体は全ログインユーザーに開く。
- */
 import { useState } from "react";
 import { Card, Stack, Switch, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
@@ -18,23 +13,11 @@ export interface ProjectSettingsFormProps {
 
 export function ProjectSettingsForm({ projectId, dependencySyncEnabled }: ProjectSettingsFormProps) {
   const router = useRouter();
-  // `checked` の表示はサーバ確定を待たず即時反映し、失敗時のみ元に戻す
-  // （EditProjectButtonのような保存ボタン方式だとON/OFFのためだけに毎回モーダルを
-  // 開く必要があり、トグルという操作の性質に合わない）。
   const [checked, setChecked] = useState(dependencySyncEnabled);
   const [submitting, setSubmitting] = useState(false);
 
-  // `router.refresh()` 後にサーバから新しい `dependencySyncEnabled` が props として
-  // 渡り直したとき、`checked` へ追従させる（GanttView.tsx の tasks/dependencies 同期と
-  // 同じ、React公式推奨の「レンダー中に前回の props と比較して直接 setState する」
-  // パターン）。予期しない例外（下記 catch）発生時、DB側の更新が実際には成功して
-  // いたかどうかをクライアント側では判断できないため、catch では前の値へいったん
-  // 戻しつつ（多くの例外は永続化前に発生するため、これが安全側のデフォルト。
-  // Amazon Q / Cursor Bugbot指摘）、`router.refresh()` 後にサーバ側の値が本当に
-  // 変わっていた（＝実は成功していた）場合は、この props 同期が
-  // `dependencySyncEnabled !== prevDependencySyncEnabled` を検知して正しい値へ
-  // 上書きする（Cursor Bugbot再指摘: 戻すだけでは成功時に表示が食い違ったまま
-  // 残ってしまうケースへの対策）。
+  // 例外のときは保存できたか分からないので、下の catch でいったん前の値へ戻す。
+  // 実際には保存されていた場合は、`router.refresh()` で届く props の変化をここで検知して直す。
   const [prevDependencySyncEnabled, setPrevDependencySyncEnabled] = useState(dependencySyncEnabled);
   if (dependencySyncEnabled !== prevDependencySyncEnabled) {
     setPrevDependencySyncEnabled(dependencySyncEnabled);
@@ -58,10 +41,6 @@ export function ProjectSettingsForm({ projectId, dependencySyncEnabled }: Projec
       });
       router.refresh();
     } catch (error) {
-      // ほとんどの例外（ネットワークエラー等）はサーバ側の永続化が完了する前に
-      // 発生するため、まず安全側のデフォルトとして直前の値へ戻す。まれに永続化後の
-      // 例外だった場合は、`router.refresh()` 後に上の props 同期が本当の値で
-      // 上書きする（コメント参照）。
       setChecked(previous);
       notifications.show({
         color: "red",

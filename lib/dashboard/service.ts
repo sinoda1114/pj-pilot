@@ -1,12 +1,4 @@
-/**
- * ダッシュボードのデータ取得（Phase 2 §6 / M9 #46〜#48）。
- *
- * 集計の計算そのものは `lib/dashboard/metrics.ts`（純粋関数）にある。
- * ここは「取得 → 純粋関数を適用 → 画面が使う形に整える」層に徹する。
- *
- * 決定 D-08 のとおり閲覧は全ログインユーザーに開いているため、
- * `requireLogin` のみでプロジェクトの絞り込みは行わない。
- */
+/** 閲覧は全ログインユーザーに開いているため、プロジェクトの絞り込みは行わない（決定 D-08）。 */
 
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { requireLogin } from "../auth/authz";
@@ -22,7 +14,6 @@ import {
   type ProjectProgress,
 } from "./metrics";
 
-/** 期限超過の一覧に出す1行。どのプロジェクトのタスクか分かるように PJ 名を持たせる。 */
 export interface OverdueTaskRow {
   id: string;
   projectId: string;
@@ -39,11 +30,8 @@ export interface DashboardData {
 }
 
 /**
- * ダッシュボードに必要な集計を一度にまとめて返す。
- *
- * `today` は date-only 文字列（'YYYY-MM-DD'）。呼び出し側が
- * `todayInTimeZone("Asia/Tokyo")` で求めて渡す。ここで `new Date()` を呼ばないのは、
- * Vercel が UTC で動くため（§6.3 / 決定 P2-08）と、テストで日付を固定できるようにするため。
+ * `today` を引数で受け取るのは、Vercel が UTC で動くため（決定 P2-08）と、
+ * テストで日付を固定するため。
  */
 export async function getDashboardData(
   db: LibSQLDatabase<typeof schema>,
@@ -59,8 +47,6 @@ export async function getDashboardData(
 
   const projectNameById = new Map(projectRows.map((project) => [project.id, project.name]));
 
-  // クエリ側で type='task' と生存フィルタは済んでいるが、純粋関数は
-  // 「渡された配列だけを見る」契約なので、型を合わせてそのまま渡す。
   const dashboardTasks: DashboardTask[] = taskRows.map((task) => ({
     id: task.id,
     projectId: task.projectId,
@@ -72,8 +58,6 @@ export async function getDashboardData(
 
   return {
     statusCounts: countByStatus(dashboardTasks),
-    // プロジェクト名を付けるだけ。同名タスクがあっても取り違えないよう、
-    // 突き合わせではなく id をそのまま持ち回る。
     overdueTasks: findOverdueTasks(dashboardTasks, today).map((task) => ({
       id: task.id,
       projectId: task.projectId,
