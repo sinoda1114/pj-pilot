@@ -20,6 +20,9 @@ export interface UserMenuProps {
 export function UserMenu({ name, email }: UserMenuProps) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  // 値は使わない。表示時、タブに戻った時、1時間ごとに `/api/auth/get-session` を呼び、
+  // ログイン期限を Cookie と DB の両方で延ばすために購読する。
+  authClient.useSession();
 
   async function handleSignOut() {
     setSigningOut(true);

@@ -1,12 +1,9 @@
 /**
  * Better Auth サーバー側インスタンス（決定 D-04）。Google OAuth のみを有効にし、
- * 決定 D-07（許可ドメイン制限）を `databaseHooks.user.create.before` で強制する。
+ * 決定 D-07（許可ドメイン制限）を `user.validateUserInfo` で強制する。
  *
- * このフックは、そのメールアドレスに対応する `user` レコードが初めて作られる
- * （＝初回サインアップの）タイミングにのみ発火し、既存ユーザーの再ログインでは
- * 発火しない。`ALLOWED_EMAIL_DOMAINS` を後から狭めた場合に既存ユーザーを弾く
- * ことはこのフックだけではできないため、`lib/auth/session.ts` 側でも
- * 毎回のセッション取得時にドメインを再チェックする（多層防御）。
+ * `validateUserInfo` は初回と2回目以降のどちらのログインでも呼ばれる。発行済みの
+ * セッションには効かないため、`lib/auth/session.ts` でも同じ判定をする（多層防御）。
  *
  * `plugins: [nextCookies()]` は公式のNext.js統合ドキュメントが推奨する設定
  * （Server Action からの呼び出しでも Cookie が正しく設定されるようにする）。
@@ -20,10 +17,9 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
-import { APIError } from "better-auth/api";
 import { db } from "./db";
 import * as schema from "./db/schema";
-import { isAllowedEmailDomain } from "./auth/domain-restriction";
+import { findEmailRejection } from "./auth/domain-restriction";
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -50,17 +46,15 @@ export const auth = betterAuth({
   account: {
     encryptOAuthTokens: true,
   },
-  databaseHooks: {
-    user: {
-      create: {
-        before: async (user) => {
-          if (!isAllowedEmailDomain(user.email, process.env.ALLOWED_EMAIL_DOMAINS)) {
-            throw new APIError("BAD_REQUEST", { message: "許可されていないメールドメインです" });
-          }
-          return { data: user };
-        },
-      },
+  user: {
+    validateUserInfo: ({ user }) => {
+      const rejection = findEmailRejection(user, process.env.ALLOWED_EMAIL_DOMAINS);
+      if (rejection) {
+        return { error: rejection };
+      }
     },
   },
+  // ログイン開始の記録が期限切れだと、`errorCallbackURL` も失われてここへ飛ぶ。
+  onAPIError: { errorURL: "/sign-in" },
   plugins: [nextCookies()],
 });

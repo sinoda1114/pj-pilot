@@ -8,19 +8,10 @@ import { notFound } from "next/navigation";
 import { Stack, Title } from "@mantine/core";
 import { requireLogin } from "../../../../lib/auth/authz";
 import { getSession } from "../../../../lib/auth/session";
+import { formatDateTimeJst } from "../../../../lib/dates/date-time";
 import { db } from "../../../../lib/db";
 import { getActiveProject, listDeletedTasksByProject } from "../../../../lib/db/queries";
 import { TrashTable, type TrashTaskRow } from "./TrashTable";
-
-function formatDeletedAt(deletedAt: Date | null): string {
-  if (!deletedAt) {
-    return "-";
-  }
-  return new Intl.DateTimeFormat("ja-JP", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(deletedAt);
-}
 
 export default async function TrashPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = await params;
@@ -39,7 +30,7 @@ export default async function TrashPage({ params }: { params: Promise<{ id: stri
     title: task.title,
     priority: task.priority,
     status: task.status,
-    deletedAtLabel: formatDeletedAt(task.deletedAt),
+    deletedAtLabel: formatDateTimeJst(task.deletedAt),
   }));
 
   return (

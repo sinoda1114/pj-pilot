@@ -20,7 +20,10 @@
  * 変数名が「DOMAINS」のままなのは、改名すると Vercel 側の再登録が必要になり、
  * 移行中に「未設定 = 全拒否」で締め出される事故が起きやすいため。
  */
-export function isAllowedEmailDomain(email: string, allowedDomainsCsv: string | undefined): boolean {
+export function isAllowedEmailDomain(
+  email: string,
+  allowedDomainsCsv: string | undefined,
+): boolean {
   // `split("@")[1]` は「最初の `@` の直後」を取るため、`alice@example.com@evil.com` が
   // 許可判定になってしまう（監査で実測）。`@` はちょうど1個であることを要求し、
   // その後ろ全部をドメインとして扱う。Google が多重 `@` のアドレスを発行することは
@@ -57,4 +60,22 @@ export function isAllowedEmailDomain(email: string, allowedDomainsCsv: string | 
     }
     return entry === normalizedEmail;
   });
+}
+
+/** ログインを拒否する理由。`/sign-in?error=` の値としてそのまま使う。 */
+export type EmailRejection = "email_not_verified" | "email_not_allowed";
+
+/**
+ * メールアドレスでログインを拒否する理由を返す。許可する場合は null。
+ *
+ * 未確認のアドレスは本人のものとは限らず、許可ドメインを名乗るだけで通れてしまうため拒否する。
+ */
+export function findEmailRejection(
+  user: { email?: string | undefined; emailVerified?: boolean | undefined },
+  allowedDomainsCsv: string | undefined,
+): EmailRejection | null {
+  if (!isAllowedEmailDomain(user.email ?? "", allowedDomainsCsv)) {
+    return "email_not_allowed";
+  }
+  return user.emailVerified ? null : "email_not_verified";
 }

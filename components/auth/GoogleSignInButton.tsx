@@ -15,10 +15,6 @@ export function GoogleSignInButton() {
       // 例外としてthrowせず `{ data, error }` で返す（`@better-fetch/fetch` の
       // 既定動作）。catch は実際のネットワーク例外用で、`error` も別途見る
       // 必要がある（見ないとログイン失敗時にボタンが読み込み中のまま固まる）。
-      // errorCallbackURLを指定しないと、ドメイン制限（lib/auth.tsの
-      // databaseHooks.user.create.before）で拒否された場合にBetter Auth既定の
-      // エラー画面へ飛ばされ、/sign-inの日本語案内（?error=付き）が
-      // 表示されない（Devinレビュー指摘）。
       const { error } = await authClient.signIn.social({
         provider: "google",
         callbackURL: "/projects",
@@ -29,15 +25,18 @@ export function GoogleSignInButton() {
         notifications.show({
           color: "red",
           title: "ログインに失敗しました",
-          message: error.message ?? "しばらくしてから再度お試しください",
+          message:
+            error.status === 429
+              ? "短い時間に続けて操作されました。10秒ほど待ってから再度お試しください"
+              : "しばらくしてから再度お試しください",
         });
       }
-    } catch (error) {
+    } catch {
       setSubmitting(false);
       notifications.show({
         color: "red",
         title: "ログインに失敗しました",
-        message: error instanceof Error ? error.message : "しばらくしてから再度お試しください",
+        message: "通信できませんでした。接続を確認してから再度お試しください",
       });
     }
   }
