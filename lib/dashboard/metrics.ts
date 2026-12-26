@@ -8,7 +8,7 @@
  * PJ 数・タスク数が数千を超えたら SQL 集計へ寄せる（リスク R-4）。
  */
 
-import { BOARD_STATUSES, type BoardStatus } from "../board/service";
+import { BOARD_STATUSES, type BoardStatus } from "../board/status";
 
 export interface DashboardTask {
   id: string;

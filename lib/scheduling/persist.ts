@@ -1,20 +1,8 @@
-import { and, isNull, sql, type SQL } from "drizzle-orm";
+import { and, isNull } from "drizzle-orm";
+import { jsonRows } from "../db/json-rows";
 import type { Db } from "../db/queries";
 import { tasks } from "../db/schema";
 import type { PropagateResult } from "./types";
-
-/**
- * `rows` を1つのパラメータで渡し、id が一致する行をまとめて更新するための材料。
- * 件数によらず UPDATE は1文で済む。DB が遠いほど往復の回数が効くため。
- */
-function jsonRows<T extends { id: string }>(rows: T[]) {
-  return {
-    from: sql`json_each(${JSON.stringify(rows)}) as "row"`,
-    matches: sql`${tasks.id} = "row"."value" ->> 'id'`,
-    column: (key: Exclude<keyof T, "id"> & string): SQL =>
-      sql`"row"."value" ->> ${sql.raw(`'${key}'`)}`,
-  };
-}
 
 /**
  * 呼び出し元も削除済みを除いているが、最後の1枚として生存しているタスクに限る（§4.4(c)）。

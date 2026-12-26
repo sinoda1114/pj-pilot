@@ -7,7 +7,7 @@
  */
 
 import type { ResultSet } from "@libsql/client";
-import { and, asc, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { projects, taskAssignees, taskDependencies, tasks } from "./schema";
@@ -62,14 +62,13 @@ export async function getTaskById(db: Db, taskId: string) {
 }
 
 /**
- * 生存・削除済みを問わず、`parentId` の直接の子を全て返す。
+ * 生存・削除済みを問わず、`parentIds` の直接の子を全て返す。
  *
- * 復元（`lib/tasks/deletion.ts` の `restoreTask`）が「同じ操作で消した子孫」を
- * 辿るために使う。`listActiveChildren` は生存のみを返すため、削除済みの子孫を
- * 見つけられない。
+ * `lib/tasks/deletion.ts` が子孫を1階層ずつ辿るために使う。1件ずつ引くと、件数分の
+ * 往復がトランザクションの中で起きる。
  */
-export async function listChildrenIncludingDeleted(db: Db, parentId: string) {
-  return db.select().from(tasks).where(eq(tasks.parentId, parentId));
+export async function listChildrenIncludingDeleted(db: Db, parentIds: string[]) {
+  return db.select().from(tasks).where(inArray(tasks.parentId, parentIds));
 }
 
 export async function listActiveChildren(db: Db, parentId: string) {

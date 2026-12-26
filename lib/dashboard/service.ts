@@ -3,7 +3,7 @@
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { requireLogin } from "../auth/authz";
 import type { AuthSession } from "../auth/types";
-import type { BoardStatus } from "../board/service";
+import type { BoardStatus } from "../board/status";
 import { listActiveProjects, listAllActiveTaskTypeTasks } from "../db/queries";
 import type * as schema from "../db/schema";
 import {

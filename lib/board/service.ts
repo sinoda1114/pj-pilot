@@ -3,32 +3,17 @@
  * 並び替えの計算は `lib/board/order.ts` に置き、ここでは再実装しない。
  */
 
-import { and, eq, isNull, type InferSelectModel } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import { requireLogin } from "../auth/authz";
 import type { AuthSession } from "../auth/types";
+import { jsonRows } from "../db/json-rows";
 import { getActiveProject, listActiveBoardTasksByProject, type Db } from "../db/queries";
 import { tasks } from "../db/schema";
 import type * as schema from "../db/schema";
 import { NotFoundError, ValidationError } from "../errors";
 import { moveAcrossColumns, reorderWithinColumn } from "./order";
-
-type TaskStatus = InferSelectModel<typeof tasks>["status"];
-
-export const BOARD_STATUSES = ["todo", "in_progress", "review", "done"] as const;
-export type BoardStatus = (typeof BOARD_STATUSES)[number];
-
-/** `tasks.status` の enum に値が増えたらここがコンパイルエラーになり、列の追加漏れに気付ける。 */
-export const BOARD_COLUMN_ORDER: Record<TaskStatus, number> = {
-  todo: 0,
-  in_progress: 1,
-  review: 2,
-  done: 3,
-};
-
-export function isBoardStatus(value: unknown): value is BoardStatus {
-  return typeof value === "string" && (BOARD_STATUSES as readonly string[]).includes(value);
-}
+import { isBoardStatus, type BoardStatus } from "./status";
 
 export async function listBoardTasks(
   db: LibSQLDatabase<typeof schema>,
@@ -92,25 +77,15 @@ export async function moveTaskOnBoard(
     const boardTasks = await listActiveBoardTasksByProject(tx, projectId);
     const idsIn = (status: string) =>
       boardTasks.filter((row) => row.status === status).map((row) => row.id);
-    const current = new Map<string, CurrentRow>(
-      boardTasks.map((row) => [row.id, { boardOrder: row.boardOrder, status: row.status }]),
-    );
+    const moved =
+      fromStatus === toStatus
+        ? { to: reorderWithinColumn(idsIn(toStatus), taskId, toIndex) }
+        : moveAcrossColumns(idsIn(fromStatus), idsIn(toStatus), taskId, toIndex);
 
-    if (fromStatus === toStatus) {
-      const after = reorderWithinColumn(idsIn(fromStatus), taskId, toIndex);
-      await persistColumnOrder(tx, current, after, null);
-      return;
-    }
-
-    const { from: afterFrom, to: afterTo } = moveAcrossColumns(
-      idsIn(fromStatus),
-      idsIn(toStatus),
-      taskId,
-      toIndex,
-    );
-
-    await persistColumnOrder(tx, current, afterFrom, null);
-    await persistColumnOrder(tx, current, afterTo, toStatus);
+    await persistColumnOrder(tx, boardTasks, [
+      ...("from" in moved ? toRows(moved.from, fromStatus) : []),
+      ...toRows(moved.to, toStatus),
+    ]);
   });
 }
 
@@ -137,33 +112,36 @@ async function findBoardTask(tx: Db, projectId: string, taskId: string) {
   return task;
 }
 
-type CurrentRow = { boardOrder: number; status: string };
+type ColumnRow = { id: string; boardOrder: number; status: BoardStatus };
+
+/** 並びの添字をそのまま新しい `board_order` にする（完全リインデックス方式。決定 P2-05）。 */
+function toRows(ids: readonly string[], status: BoardStatus): ColumnRow[] {
+  return ids.map((id, boardOrder) => ({ id, boardOrder, status }));
+}
 
 /**
- * `after` の添字をそのまま新しい `board_order` にする（完全リインデックス方式。決定 P2-05）。
- *
  * 書き換えの要否は、DB に入っている実際の値と突き合わせて判断する。削除や復元、Drawer からの
  * ステータス変更で重複や欠番ができるため、0..n-1 に正規化済みとみなして配列の添字だけを比べると、
  * 並びが中途半端に保存されて壊れる（Issue #55）。
  */
 async function persistColumnOrder(
   tx: Db,
-  current: ReadonlyMap<string, CurrentRow>,
-  after: readonly string[],
-  status: BoardStatus | null,
+  current: readonly ColumnRow[],
+  after: readonly ColumnRow[],
 ): Promise<void> {
-  for (const [index, id] of after.entries()) {
-    const row = current.get(id);
-    const needsOrder = row === undefined || row.boardOrder !== index;
-    const needsStatus = status !== null && row?.status !== status;
-
-    if (!needsOrder && !needsStatus) {
-      continue;
-    }
-
-    await tx
-      .update(tasks)
-      .set(needsStatus ? { boardOrder: index, status } : { boardOrder: index })
-      .where(eq(tasks.id, id));
+  const currentById = new Map(current.map((row) => [row.id, row]));
+  const changed = after.filter((row) => {
+    const saved = currentById.get(row.id);
+    return saved?.boardOrder !== row.boardOrder || saved.status !== row.status;
+  });
+  if (changed.length === 0) {
+    return;
   }
+
+  const rows = jsonRows(changed);
+  await tx
+    .update(tasks)
+    .set({ boardOrder: rows.column("boardOrder"), status: rows.column("status") })
+    .from(rows.from)
+    .where(rows.matches);
 }

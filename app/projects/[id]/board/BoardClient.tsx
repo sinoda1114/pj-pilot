@@ -41,7 +41,7 @@ import {
 import { notifications } from "@mantine/notifications";
 import type { InferSelectModel } from "drizzle-orm";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { TaskDrawer } from "../../../../components/tasks/TaskDrawer";
 import {
   UNASSIGNED_ASSIGNEE,
@@ -52,11 +52,7 @@ import {
 } from "../../../../lib/board/filter";
 import { callAction } from "../../../../lib/actions/call";
 import { moveAcrossColumns, reorderWithinColumn } from "../../../../lib/board/order";
-import {
-  BOARD_COLUMN_ORDER,
-  BOARD_STATUSES,
-  type BoardStatus,
-} from "../../../../lib/board/service";
+import { BOARD_COLUMN_ORDER, BOARD_STATUSES, type BoardStatus } from "../../../../lib/board/status";
 import type { tasks } from "../../../../lib/db/schema";
 import { priorityLabel, statusLabel } from "../../../../lib/labels";
 import { moveTaskOnBoardAction } from "./actions";
@@ -79,6 +75,9 @@ const PRIORITY_COLORS: Record<Priority, string> = {
 };
 
 const PRIORITY_VALUES = ["low", "medium", "high", "urgent"] as const satisfies readonly Priority[];
+
+/** 担当者がいないカードに毎回同じ配列を渡し、`TaskCardBody` の描き直しを避ける。 */
+const NO_ASSIGNEES: string[] = [];
 
 /** 列の最小幅。4列が入りきらない画面幅では、この幅を保ったまま横スクロールさせる。 */
 const COLUMN_WIDTH = 280;
@@ -402,7 +401,7 @@ export function BoardClient({
           {activeTask ? (
             <TaskCardBody
               task={activeTask}
-              assignees={assigneesByTaskId[activeTask.id] ?? []}
+              assignees={assigneesByTaskId[activeTask.id] ?? NO_ASSIGNEES}
               dragging
             />
           ) : null}
@@ -480,7 +479,7 @@ function BoardColumn({
                 <SortableTaskCard
                   key={id}
                   task={task}
-                  assignees={assigneesByTaskId[id] ?? []}
+                  assignees={assigneesByTaskId[id] ?? NO_ASSIGNEES}
                   onClick={() => onCardClick(task)}
                 />
               ) : null;
@@ -530,7 +529,8 @@ function SortableTaskCard({
   );
 }
 
-function TaskCardBody({
+/** ドラッグ中は全カードの `useSortable` が何度も更新されるため、中身の描き直しを省く。 */
+const TaskCardBody = memo(function TaskCardBody({
   task,
   assignees,
   dragging = false,
@@ -566,4 +566,4 @@ function TaskCardBody({
       </Stack>
     </Card>
   );
-}
+});
