@@ -17,6 +17,13 @@ updates:
       dnd-kit:
         patterns:
           - "@dnd-kit/*"
+      # next と @next/env、eslint-config-next は同じバージョンでリリースされる。
+      # 別々に上げると、本体だけ更新されて残りが古いまま残る（#184）ため、まとめて上げる。
+      next:
+        patterns:
+          - "next"
+          - "@next/*"
+          - "eslint-config-next"
       # @types/react-dom は @types/react の同じマイナー以上を peer に要求する。
       # react-dom 系だけが上がると `npm ci` が ERESOLVE で落ちる（#98）ため、まとめて上げる。
       react:
