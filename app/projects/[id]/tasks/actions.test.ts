@@ -270,6 +270,31 @@ describe("app/projects/[id]/tasks/actions", () => {
     });
   });
 
+  /** 返すメッセージが分かれると、その ID が存在するかを未ログインの相手に教えてしまう。 */
+  describe("未ログイン", () => {
+    it.each([
+      ["updateTaskAction", (id: string) => updateTaskAction(projectId, id, { title: "" }, [])],
+      ["deleteTaskAction", (id: string) => deleteTaskAction(projectId, id)],
+      ["setTaskAssigneesAction", (id: string) => setTaskAssigneesAction(projectId, id, [])],
+    ])("%s は、存在するタスクでも存在しないタスクでも同じメッセージを返す", async (_, run) => {
+      state.session = { userId: "u1" };
+      const created = await createTaskAction(
+        projectId,
+        { title: "T", startDate: "2026-08-01", endDate: "2026-08-05" },
+        [],
+      );
+      if (!created.ok || !created.taskId) {
+        throw new Error("unreachable");
+      }
+
+      state.session = null;
+
+      const existing = await run(created.taskId);
+      expect(existing).toEqual({ ok: false, message: "ログインが必要です" });
+      expect(await run("does-not-exist")).toEqual(existing);
+    });
+  });
+
   describe("変えた項目だけの更新", () => {
     async function createWithAssignee() {
       state.session = { userId: "u1" };

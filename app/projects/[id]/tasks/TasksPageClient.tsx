@@ -101,77 +101,104 @@ export function TasksPageClient({ projectId, tasks, assigneesByTaskId }: TasksPa
     return sorted;
   }, [tasks, statusFilter, priorityFilter, sortStatus]);
 
-  const columns: DataTableColumn<Task>[] = [
-    {
-      accessor: "title",
-      title: "タイトル",
-      sortable: true,
-    },
-    {
-      accessor: "status",
-      title: "ステータス",
-      sortable: true,
-      render: (task) => (
-        <Badge color={STATUS_COLORS[task.status]} variant="light">
-          {statusLabel(task.status)}
-        </Badge>
-      ),
-    },
-    {
-      accessor: "priority",
-      title: "優先度",
-      sortable: true,
-      render: (task) => (
-        <Badge color={PRIORITY_COLORS[task.priority]} variant="light">
-          {priorityLabel(task.priority)}
-        </Badge>
-      ),
-    },
-    {
-      accessor: "assignees",
-      title: "担当者",
-      render: (task) => {
-        const userIds = assigneesByTaskId[task.id] ?? [];
-        if (userIds.length === 0) {
-          return (
-            <Text size="sm" c="dimmed">
-              未割当
-            </Text>
-          );
-        }
-        return (
-          <Group gap={4} wrap="wrap">
-            {userIds.map((userId) => (
-              <Badge key={userId} variant="outline" color="gray">
-                {userId}
-              </Badge>
-            ))}
-          </Group>
-        );
+  const columns = useMemo<DataTableColumn<Task>[]>(
+    () => [
+      {
+        accessor: "title",
+        title: "タイトル",
+        sortable: true,
       },
-    },
-    {
-      accessor: "startDate",
-      title: "開始日",
-      sortable: true,
-    },
-    {
-      accessor: "endDate",
-      title: "終了日",
-      sortable: true,
-    },
-    {
-      accessor: "progress",
-      title: "進捗",
-      sortable: true,
-      render: (task) => (
-        <Group gap="xs" wrap="nowrap">
-          <Progress value={task.progress} size="sm" w={80} aria-label="進捗" />
-          <Text size="sm">{task.progress}%</Text>
-        </Group>
-      ),
-    },
-  ];
+      {
+        accessor: "status",
+        title: "ステータス",
+        sortable: true,
+        render: (task) => (
+          <Badge color={STATUS_COLORS[task.status]} variant="light">
+            {statusLabel(task.status)}
+          </Badge>
+        ),
+      },
+      {
+        accessor: "priority",
+        title: "優先度",
+        sortable: true,
+        render: (task) => (
+          <Badge color={PRIORITY_COLORS[task.priority]} variant="light">
+            {priorityLabel(task.priority)}
+          </Badge>
+        ),
+      },
+      {
+        accessor: "assignees",
+        title: "担当者",
+        render: (task) => {
+          const userIds = assigneesByTaskId[task.id] ?? [];
+          if (userIds.length === 0) {
+            return (
+              <Text size="sm" c="dimmed">
+                未割当
+              </Text>
+            );
+          }
+          return (
+            <Group gap={4} wrap="wrap">
+              {userIds.map((userId) => (
+                <Badge key={userId} variant="outline" color="gray">
+                  {userId}
+                </Badge>
+              ))}
+            </Group>
+          );
+        },
+      },
+      {
+        accessor: "startDate",
+        title: "開始日",
+        sortable: true,
+      },
+      {
+        accessor: "endDate",
+        title: "終了日",
+        sortable: true,
+      },
+      {
+        accessor: "progress",
+        title: "進捗",
+        sortable: true,
+        render: (task) => (
+          <Group gap="xs" wrap="nowrap">
+            <Progress value={task.progress} size="sm" w={80} aria-label="進捗" />
+            <Text size="sm">{task.progress}%</Text>
+          </Group>
+        ),
+      },
+    ],
+    [assigneesByTaskId],
+  );
+
+  // 詳細を開閉するたびに全行を描き直さないよう、表の要素を使い回す。
+  //
+  // 列に `width` を指定していないため、狭い画面では見出しが1文字ずつ縦積みになる。
+  // `minWidth` は `style` ではなく `styles.table` で `<table>` に付ける。`style` は最外殻の
+  // ルート要素に効くので、`ScrollArea` の中だけでなくページ全体が横スクロールしてしまう。
+  const table = useMemo(
+    () => (
+      <DataTable<Task>
+        withTableBorder
+        borderRadius="sm"
+        highlightOnHover
+        minHeight={200}
+        styles={{ table: { minWidth: 700 } }}
+        records={records}
+        columns={columns}
+        sortStatus={sortStatus}
+        onSortStatusChange={setSortStatus}
+        onRowClick={({ record }) => setDrawerState({ mode: "edit", task: record })}
+        noRecordsText="タスクがありません"
+      />
+    ),
+    [records, columns, sortStatus],
+  );
 
   /**
    * 「いま画面に見えている行」（フィルター・ソート適用後の `records`）をそのまま出す。
@@ -233,24 +260,7 @@ export function TasksPageClient({ projectId, tasks, assigneesByTaskId }: TasksPa
         </Group>
       </Group>
 
-      {/*
-        列に `width` を指定していないため、狭い画面では見出しが1文字ずつ縦積みになる。
-        `minWidth` は `style` ではなく `styles.table` で `<table>` に付ける。`style` は最外殻の
-        ルート要素に効くので、`ScrollArea` の中だけでなくページ全体が横スクロールしてしまう。
-      */}
-      <DataTable<Task>
-        withTableBorder
-        borderRadius="sm"
-        highlightOnHover
-        minHeight={200}
-        styles={{ table: { minWidth: 700 } }}
-        records={records}
-        columns={columns}
-        sortStatus={sortStatus}
-        onSortStatusChange={setSortStatus}
-        onRowClick={({ record }) => setDrawerState({ mode: "edit", task: record })}
-        noRecordsText="タスクがありません"
-      />
+      {table}
 
       <TaskDrawer
         key={drawerState?.mode === "edit" ? drawerState.task.id : (drawerState?.mode ?? "closed")}

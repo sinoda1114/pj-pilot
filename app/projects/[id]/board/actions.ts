@@ -5,7 +5,8 @@ import { ActionInputError, assertValidId } from "../../../../lib/actions/input";
 import { requireLogin } from "../../../../lib/auth/authz";
 import { ForbiddenError, UnauthorizedError } from "../../../../lib/auth/errors";
 import { getSession } from "../../../../lib/auth/session";
-import { isBoardStatus, moveTaskOnBoard } from "../../../../lib/board/service";
+import { moveTaskOnBoard } from "../../../../lib/board/service";
+import { isBoardStatus } from "../../../../lib/board/status";
 import { db } from "../../../../lib/db";
 import { NotFoundError, ValidationError } from "../../../../lib/errors";
 

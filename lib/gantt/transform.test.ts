@@ -216,6 +216,13 @@ describe("fromGanttStartDate / fromGanttEndDate", () => {
   });
 });
 
+it("3桁の年もゼロ埋めし、保存できる形の日付に戻す", () => {
+  const dateOnly = "0999-12-31";
+
+  expect(fromGanttStartDate(toGanttStartDate(dateOnly))).toBe(dateOnly);
+  expect(fromGanttEndDate(toGanttEndDate(dateOnly))).toBe(dateOnly);
+});
+
 describe("toGanttStartDate / toGanttEndDate（M4: ドラッグ確定後のサーバ確定結果の書き戻し用）", () => {
   it("fromGanttStartDate / fromGanttEndDate と往復で元に戻る", () => {
     const start = toGanttStartDate("2026-08-10");

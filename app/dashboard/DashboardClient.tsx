@@ -6,7 +6,7 @@ import { BarChart, DonutChart } from "@mantine/charts";
 import { Anchor, Badge, Button, Card, Group, Stack, Table, Text, Title } from "@mantine/core";
 import Link from "next/link";
 import { useState } from "react";
-import { BOARD_STATUSES, type BoardStatus } from "../../lib/board/service";
+import { BOARD_STATUSES, type BoardStatus } from "../../lib/board/status";
 import type { DashboardData, OverdueTaskRow } from "../../lib/dashboard/service";
 import { buildCsvFileName, toExcelCsv, type CsvColumn } from "../../lib/export/csv";
 import { downloadCsvFile } from "../../lib/export/csv-download";

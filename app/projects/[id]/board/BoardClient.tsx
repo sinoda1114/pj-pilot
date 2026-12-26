@@ -41,7 +41,7 @@ import {
 import { notifications } from "@mantine/notifications";
 import type { InferSelectModel } from "drizzle-orm";
 import { useRouter } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { TaskDrawer } from "../../../../components/tasks/TaskDrawer";
 import {
   UNASSIGNED_ASSIGNEE,
@@ -52,11 +52,7 @@ import {
 } from "../../../../lib/board/filter";
 import { callAction } from "../../../../lib/actions/call";
 import { moveAcrossColumns, reorderWithinColumn } from "../../../../lib/board/order";
-import {
-  BOARD_COLUMN_ORDER,
-  BOARD_STATUSES,
-  type BoardStatus,
-} from "../../../../lib/board/service";
+import { BOARD_COLUMN_ORDER, BOARD_STATUSES, type BoardStatus } from "../../../../lib/board/status";
 import type { tasks } from "../../../../lib/db/schema";
 import { priorityLabel, statusLabel } from "../../../../lib/labels";
 import { moveTaskOnBoardAction } from "./actions";
@@ -79,6 +75,9 @@ const PRIORITY_COLORS: Record<Priority, string> = {
 };
 
 const PRIORITY_VALUES = ["low", "medium", "high", "urgent"] as const satisfies readonly Priority[];
+
+/** 担当者がいないカードに毎回同じ配列を渡し、`TaskCardBody` の描き直しを避ける。 */
+const NO_ASSIGNEES: string[] = [];
 
 /** 列の最小幅。4列が入りきらない画面幅では、この幅を保ったまま横スクロールさせる。 */
 const COLUMN_WIDTH = 280;
@@ -132,11 +131,7 @@ export function BoardClient({
 
   const tasksById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
 
-  /**
-   * 絞り込みの影響を受けない「その列の全タスク」の id。D&D の位置はここから求める
-   * （`handleDragEnd` のコメント参照）。
-   */
-  const columns = useMemo(() => {
+  const allTaskIdsByStatus = useMemo(() => {
     const result = {} as Record<BoardStatus, string[]>;
     for (const status of BOARD_STATUSES) {
       result[status] = tasks.filter((task) => task.status === status).map((task) => task.id);
@@ -155,15 +150,14 @@ export function BoardClient({
     [tasks, criteria, assigneesByTaskId],
   );
 
-  /** 絞り込み後の id。描画と件数バッジだけに使い、D&D の位置計算には使わない。 */
-  const visibleColumns = useMemo(() => {
+  const visibleTaskIdsByStatus = useMemo(() => {
     const visibleIds = new Set(visibleTasks.map((task) => task.id));
     const result = {} as Record<BoardStatus, string[]>;
     for (const status of BOARD_STATUSES) {
-      result[status] = columns[status].filter((id) => visibleIds.has(id));
+      result[status] = allTaskIdsByStatus[status].filter((id) => visibleIds.has(id));
     }
     return result;
-  }, [columns, visibleTasks]);
+  }, [allTaskIdsByStatus, visibleTasks]);
 
   const assigneeOptions = useMemo(
     () => [
@@ -232,28 +226,20 @@ export function BoardClient({
     // 落ちた場合はそのカードの位置へ。余白でも `over` は最も近いカードになるため、
     // ポインターの位置で見分ける（キーボードでは常にカードの位置へ入れる）。
     //
-    // **絞り込み中でも必ず `columns`（絞り込み前の全件）から index を取ること。**
-    // `visibleColumns`（見た目の並び）から取ると、隠れているカードの分だけ位置が
-    // 詰まった index になり、サーバーには「絞り込みを解除したときの位置」として
-    // 別の場所が保存されてしまう。
-    //
-    // ドロップ先 `overId` は必ず「表示中のカードの id」か「列の id」のどちらかで、
-    // 表示中のカードは当然その列の全件にも含まれる。したがって
-    // `columns[toStatus].indexOf(overId)` は常に見つかり、しかもそれは
-    // 「掴んだカードを、そのカードが今いる絶対位置へ置く」という意図どおりの値になる。
+    // 位置は、絞り込みで隠れているカードも含めて数える。サーバーは全件の並びで保存するため。
     const { initial, translated } = active.rect.current;
     const grabbedAt = getEventCoordinates(event.activatorEvent);
     const pointerY =
       initial && translated && grabbedAt ? grabbedAt.y - initial.top + translated.top : null;
     const droppedBelowCards =
       fromStatus !== toStatus &&
-      visibleColumns[toStatus].at(-1) === overId &&
+      visibleTaskIdsByStatus[toStatus].at(-1) === overId &&
       pointerY !== null &&
       pointerY > over.rect.bottom;
     const toIndex =
       droppedBelowCards || (BOARD_STATUSES as readonly string[]).includes(overId)
-        ? columns[toStatus].length
-        : columns[toStatus].indexOf(overId);
+        ? allTaskIdsByStatus[toStatus].length
+        : allTaskIdsByStatus[toStatus].indexOf(overId);
 
     if (pendingMoveCount === 0) {
       savedTasksRef.current = tasks;
@@ -261,15 +247,15 @@ export function BoardClient({
     let optimistic: Task[];
 
     if (fromStatus === toStatus) {
-      const after = reorderWithinColumn(columns[fromStatus], taskId, toIndex);
-      if (after.join() === columns[fromStatus].join()) {
+      const after = reorderWithinColumn(allTaskIdsByStatus[fromStatus], taskId, toIndex);
+      if (after.join() === allTaskIdsByStatus[fromStatus].join()) {
         return;
       }
       optimistic = applyColumnOrder(tasks, [{ status: fromStatus, ids: after }]);
     } else {
       const { from, to } = moveAcrossColumns(
-        columns[fromStatus],
-        columns[toStatus],
+        allTaskIdsByStatus[fromStatus],
+        allTaskIdsByStatus[toStatus],
         taskId,
         toIndex,
       );
@@ -389,7 +375,7 @@ export function BoardClient({
               status={status}
               // 描画も件数バッジも絞り込み後。絞り込んでいるのに全件数が出ていると
               // 「バッジの数だけカードが無い」という誤解のもとになる。
-              taskIds={visibleColumns[status]}
+              taskIds={visibleTaskIdsByStatus[status]}
               tasksById={tasksById}
               assigneesByTaskId={assigneesByTaskId}
               filtering={filtering}
@@ -402,7 +388,7 @@ export function BoardClient({
           {activeTask ? (
             <TaskCardBody
               task={activeTask}
-              assignees={assigneesByTaskId[activeTask.id] ?? []}
+              assignees={assigneesByTaskId[activeTask.id] ?? NO_ASSIGNEES}
               dragging
             />
           ) : null}
@@ -480,7 +466,7 @@ function BoardColumn({
                 <SortableTaskCard
                   key={id}
                   task={task}
-                  assignees={assigneesByTaskId[id] ?? []}
+                  assignees={assigneesByTaskId[id] ?? NO_ASSIGNEES}
                   onClick={() => onCardClick(task)}
                 />
               ) : null;
@@ -530,7 +516,8 @@ function SortableTaskCard({
   );
 }
 
-function TaskCardBody({
+/** ドラッグ中は全カードの `useSortable` が何度も更新されるため、中身の描き直しを省く。 */
+const TaskCardBody = memo(function TaskCardBody({
   task,
   assignees,
   dragging = false,
@@ -566,4 +553,4 @@ function TaskCardBody({
       </Stack>
     </Card>
   );
-}
+});
