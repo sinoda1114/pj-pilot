@@ -11,7 +11,7 @@ import { listBoardTasks } from "../../../../lib/board/service";
 import { db } from "../../../../lib/db";
 import { getActiveProject } from "../../../../lib/db/queries";
 import { NotFoundError } from "../../../../lib/errors";
-import { listTaskAssignees } from "../../../../lib/tasks/assignees";
+import { listAssigneesByTaskId } from "../../../../lib/tasks/assignees";
 import { BoardClient } from "./BoardClient";
 
 export default async function ProjectBoardPage({ params }: { params: Promise<{ id: string }> }) {
@@ -37,14 +37,7 @@ export default async function ProjectBoardPage({ params }: { params: Promise<{ i
     throw error;
   }
 
-  const assigneeLists = await Promise.all(
-    boardTasks.map((task) => listTaskAssignees(db, session, task.id)),
-  );
-
-  const assigneesByTaskId: Record<string, string[]> = {};
-  boardTasks.forEach((task, index) => {
-    assigneesByTaskId[task.id] = (assigneeLists[index] ?? []).map((row) => row.userId);
-  });
+  const assigneesByTaskId = await listAssigneesByTaskId(db, session, projectId);
 
   return (
     <BoardClient projectId={projectId} tasks={boardTasks} assigneesByTaskId={assigneesByTaskId} />

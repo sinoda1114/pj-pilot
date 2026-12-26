@@ -1,13 +1,14 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { UnauthorizedError } from "../auth/errors";
 import { createDb, type DbHandle } from "../db/client";
 import { projects, tasks } from "../db/schema";
 import { NotFoundError } from "../errors";
-import { listTaskAssignees, setTaskAssignees } from "./assignees";
+import { listAssigneesByTaskId, setTaskAssignees } from "./assignees";
 
 const SESSION = { userId: "u1" };
 
@@ -52,20 +53,55 @@ describe("tasks/assignees", () => {
     }
   });
 
-  describe("listTaskAssignees", () => {
-    it("ログインしていなければ UnauthorizedError を投げる", async () => {
-      await expect(listTaskAssignees(handle.db, null, taskId)).rejects.toThrow(UnauthorizedError);
-    });
+  async function assigneesOf(id: string) {
+    return (await listAssigneesByTaskId(handle.db, SESSION, projectId))[id] ?? [];
+  }
 
-    it("存在しないタスクは NotFoundError を投げる", async () => {
-      await expect(listTaskAssignees(handle.db, SESSION, "nonexistent")).rejects.toThrow(
-        NotFoundError,
+  async function insertTask(overrides: Partial<typeof tasks.$inferInsert> = {}) {
+    const [task] = await handle.db
+      .insert(tasks)
+      .values({
+        projectId,
+        title: "T",
+        startDate: "2026-08-01",
+        endDate: "2026-08-05",
+        ...overrides,
+      })
+      .returning();
+    if (!task) {
+      throw new Error("Failed to create test task");
+    }
+    return task;
+  }
+
+  describe("listAssigneesByTaskId", () => {
+    it("ログインしていなければ UnauthorizedError を投げる", async () => {
+      await expect(listAssigneesByTaskId(handle.db, null, projectId)).rejects.toThrow(
+        UnauthorizedError,
       );
     });
 
-    it("担当者が居なければ空配列を返す", async () => {
-      const result = await listTaskAssignees(handle.db, SESSION, taskId);
-      expect(result).toEqual([]);
+    it("担当者をタスクごとに名前順でまとめ、担当者のいないタスクは含めない", async () => {
+      const second = await insertTask();
+      await insertTask();
+      await setTaskAssignees(handle.db, SESSION, taskId, ["carol", "alice"]);
+      await setTaskAssignees(handle.db, SESSION, second.id, ["bob"]);
+
+      expect(await listAssigneesByTaskId(handle.db, SESSION, projectId)).toEqual({
+        [taskId]: ["alice", "carol"],
+        [second.id]: ["bob"],
+      });
+    });
+
+    it("他プロジェクトのタスクと削除済みタスクの担当者は含めない", async () => {
+      const [otherProject] = await handle.db.insert(projects).values({ name: "他" }).returning();
+      const foreign = await insertTask({ projectId: otherProject!.id });
+      const deleted = await insertTask();
+      await setTaskAssignees(handle.db, SESSION, foreign.id, ["mallory"]);
+      await setTaskAssignees(handle.db, SESSION, deleted.id, ["dave"]);
+      await handle.db.update(tasks).set({ deletedAt: new Date() }).where(eq(tasks.id, deleted.id));
+
+      expect(await listAssigneesByTaskId(handle.db, SESSION, projectId)).toEqual({});
     });
   });
 
@@ -85,8 +121,8 @@ describe("tasks/assignees", () => {
     it("何も居ない状態から担当者を追加できる", async () => {
       await setTaskAssignees(handle.db, SESSION, taskId, ["alice", "bob"]);
 
-      const result = await listTaskAssignees(handle.db, SESSION, taskId);
-      expect(result.map((r) => r.userId).sort()).toEqual(["alice", "bob"]);
+      const result = await assigneesOf(taskId);
+      expect(result).toEqual(["alice", "bob"]);
     });
 
     it("一覧を置き換えると、いない分は削除され新しい分だけ追加される", async () => {
@@ -94,8 +130,8 @@ describe("tasks/assignees", () => {
 
       await setTaskAssignees(handle.db, SESSION, taskId, ["bob", "carol"]);
 
-      const result = await listTaskAssignees(handle.db, SESSION, taskId);
-      expect(result.map((r) => r.userId).sort()).toEqual(["bob", "carol"]);
+      const result = await assigneesOf(taskId);
+      expect(result).toEqual(["bob", "carol"]);
     });
 
     it("空配列を渡すと全員解除される", async () => {
@@ -103,15 +139,15 @@ describe("tasks/assignees", () => {
 
       await setTaskAssignees(handle.db, SESSION, taskId, []);
 
-      const result = await listTaskAssignees(handle.db, SESSION, taskId);
+      const result = await assigneesOf(taskId);
       expect(result).toEqual([]);
     });
 
     it("重複した userId を渡しても1件だけ登録される", async () => {
       await setTaskAssignees(handle.db, SESSION, taskId, ["alice", "alice"]);
 
-      const result = await listTaskAssignees(handle.db, SESSION, taskId);
-      expect(result.map((r) => r.userId)).toEqual(["alice"]);
+      const result = await assigneesOf(taskId);
+      expect(result).toEqual(["alice"]);
     });
 
     it("既に同じ一覧を渡しても例外にならない（変更なし）", async () => {
@@ -121,29 +157,18 @@ describe("tasks/assignees", () => {
         setTaskAssignees(handle.db, SESSION, taskId, ["alice"]),
       ).resolves.toBeUndefined();
 
-      const result = await listTaskAssignees(handle.db, SESSION, taskId);
-      expect(result.map((r) => r.userId)).toEqual(["alice"]);
+      const result = await assigneesOf(taskId);
+      expect(result).toEqual(["alice"]);
     });
 
     it("他のタスクの担当者には影響しない", async () => {
-      const [otherTask] = await handle.db
-        .insert(tasks)
-        .values({
-          projectId,
-          title: "他タスク",
-          startDate: "2026-08-01",
-          endDate: "2026-08-05",
-        })
-        .returning();
-      if (!otherTask) {
-        throw new Error("Failed to create other test task");
-      }
+      const otherTask = await insertTask({ title: "他タスク" });
       await setTaskAssignees(handle.db, SESSION, otherTask.id, ["dave"]);
 
       await setTaskAssignees(handle.db, SESSION, taskId, ["alice"]);
 
-      const otherResult = await listTaskAssignees(handle.db, SESSION, otherTask.id);
-      expect(otherResult.map((r) => r.userId)).toEqual(["dave"]);
+      const otherResult = await assigneesOf(otherTask.id);
+      expect(otherResult).toEqual(["dave"]);
     });
   });
 });

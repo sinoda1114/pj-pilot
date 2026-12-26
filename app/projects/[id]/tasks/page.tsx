@@ -8,15 +8,11 @@ import { getSession } from "../../../../lib/auth/session";
 import { db } from "../../../../lib/db";
 import { getActiveProject } from "../../../../lib/db/queries";
 import { NotFoundError } from "../../../../lib/errors";
-import { listTaskAssignees } from "../../../../lib/tasks/assignees";
+import { listAssigneesByTaskId } from "../../../../lib/tasks/assignees";
 import { listTasks } from "../../../../lib/tasks/service";
 import { TasksPageClient } from "./TasksPageClient";
 
-export default async function ProjectTasksPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default async function ProjectTasksPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: projectId } = await params;
   const session = await getSession();
   // 認可を最初に通す。`getActiveProject` が先だと、未ログインでも DB 照会が走り、
@@ -39,14 +35,7 @@ export default async function ProjectTasksPage({
     throw error;
   }
 
-  const assigneeLists = await Promise.all(
-    taskList.map((task) => listTaskAssignees(db, session, task.id)),
-  );
-
-  const assigneesByTaskId: Record<string, string[]> = {};
-  taskList.forEach((task, index) => {
-    assigneesByTaskId[task.id] = (assigneeLists[index] ?? []).map((row) => row.userId);
-  });
+  const assigneesByTaskId = await listAssigneesByTaskId(db, session, projectId);
 
   return (
     <TasksPageClient projectId={projectId} tasks={taskList} assigneesByTaskId={assigneesByTaskId} />
