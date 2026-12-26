@@ -11,6 +11,7 @@ import { useForm } from "@mantine/form";
 import { notifications } from "@mantine/notifications";
 import { useRouter } from "next/navigation";
 import { createProjectAction } from "../../app/projects/actions";
+import { callAction } from "../../lib/actions/call";
 import {
   PROJECT_DESCRIPTION_MAX_LENGTH,
   PROJECT_NAME_MAX_LENGTH,
@@ -42,10 +43,12 @@ export function CreateProjectButton() {
   const handleSubmit = form.onSubmit(async (values) => {
     setSubmitting(true);
     try {
-      const result = await createProjectAction({
-        name: values.name,
-        description: values.description.trim() || undefined,
-      });
+      const result = await callAction(() =>
+        createProjectAction({
+          name: values.name,
+          description: values.description.trim() || undefined,
+        }),
+      );
 
       if (result.ok) {
         notifications.show({

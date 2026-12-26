@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createDb } from "../lib/db/client";
-import { createProject } from "../lib/projects/service";
+import { createProject, deleteProject } from "../lib/projects/service";
+import { deleteTask } from "../lib/tasks/deletion";
 import { createTask } from "../lib/tasks/service";
 import { addSessionCookies, createTestUser } from "./helpers/auth";
 
@@ -154,4 +155,82 @@ test("カンバン: 確定待ちの間に重ねた移動も失敗したら、両
 
   await expect(page.getByText(CONNECTION_ERROR)).toHaveCount(2, { timeout: 10_000 });
   await expect.poll(() => columnTitles(page, "todo")).toEqual(["保存A", "保存B"]);
+});
+
+test.describe("プロジェクトとゴミ箱: 通信に失敗したら、画面を保ったまま通知する", () => {
+  /** 通知が出て、エラー画面に置き換わっていないこと。 */
+  async function expectNotifiedInPlace(page: Page, path: string): Promise<void> {
+    await expect(page.getByText(CONNECTION_ERROR)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(page.getByRole("main")).toBeVisible();
+  }
+
+  test("タスクの復元", async ({ page }) => {
+    const { db, client } = createDb();
+    try {
+      const task = await createTask(db, { userId: session.userId }, projectId, {
+        title: "削除済み",
+        startDate: "2026-08-10",
+        endDate: "2026-08-12",
+      });
+      await deleteTask(db, { userId: session.userId }, task.id);
+    } finally {
+      client.close();
+    }
+    await page.goto(`/projects/${projectId}/trash`);
+    await failServerActions(page);
+
+    await page.getByRole("button", { name: "復元" }).click();
+
+    await expectNotifiedInPlace(page, "/trash");
+    await expect(page.getByRole("row", { name: /削除済み/ })).toBeVisible();
+  });
+
+  test("プロジェクトの作成", async ({ page }) => {
+    await page.goto("/projects");
+    await failServerActions(page);
+
+    await page.getByRole("button", { name: "プロジェクトを作成" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("プロジェクト名").fill("保存されない名前");
+    await dialog.getByRole("button", { name: "作成" }).click();
+
+    await expect(page.getByText(CONNECTION_ERROR)).toBeVisible();
+    await expect(dialog.getByLabel("プロジェクト名")).toHaveValue("保存されない名前");
+  });
+
+  test("プロジェクトの編集", async ({ page }) => {
+    await page.goto("/projects");
+    await failServerActions(page);
+
+    await page.getByTestId(`edit-project-${projectId}`).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("プロジェクト名").fill("保存されない名前");
+    await dialog.locator('button[type="submit"]').click();
+
+    await expect(page.getByText(CONNECTION_ERROR)).toBeVisible();
+    await expect(dialog.getByLabel("プロジェクト名")).toHaveValue("保存されない名前");
+  });
+
+  test("プロジェクトの削除と復元", async ({ page }) => {
+    await page.goto("/projects");
+    await failServerActions(page);
+    await page.getByTestId(`delete-project-${projectId}`).click();
+    await page.getByRole("button", { name: "削除する" }).click();
+
+    await expectNotifiedInPlace(page, "/projects");
+    await expect(page.getByTestId(`delete-project-${projectId}`)).toBeVisible();
+
+    const { db, client } = createDb();
+    try {
+      await deleteProject(db, { userId: session.userId }, projectId);
+    } finally {
+      client.close();
+    }
+    await page.goto("/projects");
+    await page.getByTestId(`restore-project-${projectId}`).click();
+
+    await expectNotifiedInPlace(page, "/projects");
+    await expect(page.getByTestId(`restore-project-${projectId}`)).toBeVisible();
+  });
 });

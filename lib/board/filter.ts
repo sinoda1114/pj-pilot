@@ -22,10 +22,10 @@
  * 「担当者なし」を表す番兵値。担当者が未設定のタスクを探せると実用的なため、
  * 担当者の選択肢に混ぜて渡せるようにしている。
  *
- * 実在の userId（cuid2）と衝突しない形にしてある。cuid2 は英数小文字のみで
- * アンダースコアを含まないため、この値が userId と一致することはない。
+ * 担当者は自由入力なので、入力できる文字列だと同じ名前の担当者と衝突する。
+ * 保存時に前後の空白を取り除くため、空白で始まる値は担当者として保存されない。
  */
-export const UNASSIGNED_ASSIGNEE = "__unassigned__";
+export const UNASSIGNED_ASSIGNEE = " unassigned";
 
 /** 絞り込み条件。どちらも省略・空配列なら「その条件では絞り込まない」。 */
 export interface BoardFilterCriteria {

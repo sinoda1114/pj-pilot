@@ -435,6 +435,22 @@ export function resizeTaskEnd(input: PropagateInput): PropagateResult {
 }
 
 /**
+ * タスクのバーの左端をリサイズして開始日だけを Δ 日動かす。
+ * 伝播の Δ は終了日の変化量（決定 D-01）で、ここでは 0 のため、後続は動かさない。
+ */
+export function resizeTaskStart(input: PropagateInput): PropagateResult {
+  const target = input.tasks.find((t) => t.id === input.taskId);
+  if (!target) {
+    throw new Error(`task not found: ${input.taskId}`);
+  }
+  const selfAfter: DateChange = {
+    startDate: addDaysToDateOnly(target.startDate, input.deltaDays),
+    endDate: target.endDate,
+  };
+  return runPropagation({ ...input, bypassSync: true }, selfAfter);
+}
+
+/**
  * `predecessorId → successorId` の依存を追加した場合にサイクルができるかを判定する。
  * 依存の作成時（Server Action）にこの関数で事前チェックし、true なら追加を拒否する（§5.2）。
  */
