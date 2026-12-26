@@ -7,7 +7,16 @@
  * `getFullSession()` 参照）。
  */
 import { useState } from "react";
-import { Group, Menu, MenuDropdown, MenuItem, MenuTarget, Text, UnstyledButton } from "@mantine/core";
+import {
+  Group,
+  Menu,
+  MenuDropdown,
+  MenuItem,
+  MenuLabel,
+  MenuTarget,
+  Text,
+  UnstyledButton,
+} from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useRouter } from "next/navigation";
 import { authClient } from "../../lib/auth-client";
@@ -47,18 +56,23 @@ export function UserMenu({ name, email }: UserMenuProps) {
   return (
     <Menu position="bottom-end">
       <MenuTarget>
-        <UnstyledButton disabled={signingOut}>
-          <Group gap="xs">
-            <Text size="sm" fw={500}>
+        <UnstyledButton disabled={signingOut} miw={0}>
+          <Group gap="xs" wrap="nowrap">
+            <Text size="sm" fw={500} truncate>
               {name}
             </Text>
-            <Text size="xs" c="dimmed">
+            <Text size="xs" c="dimmed" truncate visibleFrom="sm">
               {email}
             </Text>
           </Group>
         </UnstyledButton>
       </MenuTarget>
       <MenuDropdown>
+        <MenuLabel hiddenFrom="sm">
+          {name}
+          <br />
+          {email}
+        </MenuLabel>
         <MenuItem onClick={() => void handleSignOut()} disabled={signingOut}>
           ログアウト
         </MenuItem>

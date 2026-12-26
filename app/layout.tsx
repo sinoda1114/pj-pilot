@@ -62,8 +62,12 @@ export default async function RootLayout({
               <Notifications />
               <AppShell header={{ height: 56 }} padding="md">
                 <AppShellHeader>
-                  <Group h="100%" px="md" justify="space-between">
-                    <Group gap="lg">
+                  <Group h="100%" px="md" gap="sm" justify="space-between" wrap="nowrap">
+                    <Group
+                      gap="clamp(0.625rem, 3vw, 1.25rem)"
+                      wrap="nowrap"
+                      style={{ flexShrink: 0 }}
+                    >
                       <Text fw={700}>pj-pilot</Text>
                       {/* ログイン済みのときだけ出す。未ログインでは押しても
                           サインインへ飛ばされるだけで、導線として意味がないため。 */}
@@ -77,7 +81,7 @@ export default async function RootLayout({
                         越境させずに済む。
                       */}
                       {fullSession ? (
-                        <Group gap="md">
+                        <Group gap="clamp(0.625rem, 3vw, 1rem)" wrap="nowrap">
                           <Link href="/projects">
                             <Text component="span" size="sm">
                               プロジェクト

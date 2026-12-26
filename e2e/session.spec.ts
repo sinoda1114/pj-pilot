@@ -95,3 +95,30 @@ test("ログイン開始の回数制限にかかったら、待つよう日本�
   await expect(page.getByText("10秒ほど待ってから再度お試しください")).toBeVisible();
   await expect(page.getByText("Too many requests")).toHaveCount(0);
 });
+
+test("スマートフォンの幅でも、ヘッダーの利用者名が収まり、メニューで名前とメールを確認できる", async ({
+  page,
+  context,
+}) => {
+  const user = { email: "e2e-header-narrow@example.com", name: "とても長い名前の利用者 太郎" };
+  await createLoggedInSession(context, user);
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/projects");
+
+  const header = page.getByRole("banner");
+  const menuButton = header.getByRole("button", { name: user.name });
+  const [headerBox, buttonBox] = await Promise.all([
+    header.boundingBox(),
+    menuButton.boundingBox(),
+  ]);
+  expect(buttonBox!.y).toBeGreaterThanOrEqual(headerBox!.y);
+  expect(buttonBox!.y + buttonBox!.height).toBeLessThanOrEqual(headerBox!.y + headerBox!.height);
+  expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(375);
+  for (const link of await header.getByRole("link").all()) {
+    expect((await link.boundingBox())!.height).toBeLessThan(30);
+  }
+
+  await menuButton.click();
+  await expect(page.getByRole("menu")).toContainText(user.name);
+  await expect(page.getByRole("menu")).toContainText(user.email);
+});
