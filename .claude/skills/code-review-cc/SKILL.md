@@ -33,6 +33,7 @@ description: Review a diff or pull request for bugs, security issues, regression
    git diff --stat
    git diff HEAD
    ```
+   `git diff HEAD` には未追跡の新規ファイルが出ない。`git status --short` の `??` のファイルも対象に含める。
    PRが指定された場合は `gh pr diff <NUMBER>` 等で取得する。
 2. 変更ファイルを全文読む（差分の周辺コンテキストも見る）。
 3. 次の観点でチェックする。
@@ -68,5 +69,5 @@ description: Review a diff or pull request for bugs, security issues, regression
 
 ## Failure Handling
 
-- 差分が空の場合は「レビュー対象なし」とだけ伝えて終了する
+- 差分が空で未追跡の新規ファイルもない場合は「レビュー対象なし」とだけ伝えて終了する
 - 対象ファイルが読めない場合はその旨を明記し、読めた範囲でレビューを続ける
