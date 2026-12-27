@@ -33,7 +33,7 @@ description: Summarize the current branch's changes and draft a pull request tit
 
 1. 変更内容を収集する。
    ```bash
-   git log <base>...HEAD --oneline
+   git log <base>..HEAD --oneline
    git diff <base>...HEAD --stat
    ```
 2. コミット履歴全体（直近のコミットだけでなく）から変更意図を把握する。

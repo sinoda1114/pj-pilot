@@ -54,7 +54,7 @@ OneDrive 等の固定パスには出力しない（cwd 配下に作る）。た�
 3. 上記5セクションの内容を会話履歴・ファイル変更履歴から組み立てる。必要に応じて `git status` `git diff --stat` `git log` を確認。
 4. `report.md` を書き出す。
 5. `report.html` を書き出す。HTML はスタンドアロンで開けるよう `<style>` 埋め込みで読みやすく整形する（極力シンプル、emoji は使わない）。Markdown と同じ内容を HTML タグに置き換えたもの。
-6. **`.gitignore` に `work-summary/` を追記する**（後述「.gitignore 追記」参照）。
+6. **`.gitignore` に出力先を追記する**（後述「.gitignore 追記」参照）。
 7. 出力先の絶対パスをユーザーに報告する。
 
 ## .gitignore 追記（必須）
@@ -63,10 +63,10 @@ work-summary で生成したファイルは GitHub にアップロードしな�
 
 1. cwd が Git リポジトリ配下か確認（`git rev-parse --show-toplevel` などで）。リポジトリでなければスキップ。
 2. リポジトリのルートにある `.gitignore` を確認。存在しなければ新規作成。
-3. `work-summary/` のエントリが既にあれば何もしない。なければファイル末尾に以下を追記：
+3. `work-summary/` か下の行が既にあれば何もしない。なければファイル末尾に以下を追記（日付つきの出力だけを対象にし、`.claude/skills/work-summary/` のようなスキル本体は除外しない）：
    ```
    # work-summary skill output (local-only, not pushed)
-   work-summary/
+   **/work-summary/*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/
    ```
 4. 既に `work-summary/<topic-slug>-<YYYY-MM-DD>/` が `git add` 済みなら、ユーザーに警告（自動で `git rm --cached` はしない）。
 
@@ -130,7 +130,7 @@ work-summary で生成したファイルは GitHub にアップロードしな�
 ## 守ること
 
 - ユーザーが明示的に頼まないかぎり、git commit や push は実行しない（記録だけ残す）
-- 生成物は **GitHub にアップしない方針**。必ず `.gitignore` に `work-summary/` を追記する（上記「.gitignore 追記」セクション参照）
+- 生成物は **GitHub にアップしない方針**。必ず `.gitignore` に出力先を追記する（上記「.gitignore 追記」セクション参照）
 - 機密情報（APIキー、トークン、パスワード）はレポートに含めない
 - レポート内では絶対パスより相対パスを優先（cwd を基準とする）
 - 作業ディレクトリが Git リポジトリでなくても動くこと
